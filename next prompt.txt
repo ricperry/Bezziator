@@ -1,0 +1,5 @@
+ToDo:
+    (see ChatGPT for next 3 prompts: Save/Open; Direct curve manipulation and safer click selection; Second-stage G constraints)
+    Add snapping.
+
+    
