@@ -55,6 +55,8 @@ describe("handle behavior", () => {
     const path = makeTestDocument().paths[0]!;
     path.nodes[0]!.handleOutBehavior = "vector";
     path.nodes[1]!.handleInBehavior = "auto";
+    path.nodes[0]!.pairConstraint = "smooth";
+    path.nodes[1]!.pairConstraint = "symmetrical";
     const updated = reshapeSegmentHandles(path, "a", 0.5, vec(0, 30));
 
     expect(updated.nodes[0]!.position).toEqual(path.nodes[0]!.position);
@@ -64,6 +66,8 @@ describe("handle behavior", () => {
     expect(updated.nodes[2]!.handleIn).toEqual(path.nodes[2]!.handleIn);
     expect(updated.nodes[0]!.handleOutBehavior).toBe("free");
     expect(updated.nodes[1]!.handleInBehavior).toBe("free");
+    expect(updated.nodes[0]!.pairConstraint).toBe("independent");
+    expect(updated.nodes[1]!.pairConstraint).toBe("independent");
   });
 
   it("auto handles recompute after neighboring anchors move", () => {

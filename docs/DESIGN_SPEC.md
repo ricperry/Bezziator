@@ -1,10 +1,12 @@
-# Bezziator - a web-based SVG editor inspired by Blender's mesh and curve editing workflow
+# Bezziator Product Specification
 
 A browser-based SVG path editor with a Blender-inspired editing workflow.
 
-## Implementation status
+This is design reference material. For current setup, capabilities, and implementation documentation, start with `README.md` and the focused docs in this directory.
 
-This file is the original product and engineering specification. The current implementation has progressed beyond the initial vertical slice and now includes object/edit selection, modal transforms, pivot modes, proportional Move, node type conversion, endpoint extension, connected-chain extrusion, disconnected-node line extrusion, closed-path inset/outset, delete/collapse, close/fill/join, merge, break, alignment/distribution, handle utilities, SVG import/export, reference images, a hints overlay, zero-handle click cycling, and a resizable settings panel.
+## Status
+
+This file records the product and engineering specification. The current implementation includes object/edit selection, modal transforms, pivot modes, proportional Move, node type conversion, endpoint extension, connected-chain extrusion, disconnected-node line extrusion, closed-path inset/outset, delete/collapse, close/fill/join, merge, break, alignment/distribution, handle utilities, SVG import/export, reference images, a hints overlay, zero-handle click cycling, and a resizable settings panel.
 
 For current user-facing and architecture documentation, see:
 
@@ -33,7 +35,7 @@ Keep the application deliberately narrow:
 - No clipping paths
 - No general page-layout or illustration system
 
-Use the working project name **Bezziator** unless the existing folder name indicates otherwise.
+The project name is **Bezziator**.
 
 ---
 
@@ -51,26 +53,7 @@ Use:
 
 Keep geometry, document, selection, command, and undo logic independent of React and Paper.js wherever practical. Paper.js should primarily handle display, pointer interaction, and basic curve services. Core geometry operations must be testable as pure TypeScript functions.
 
-The initial target is a local browser application. Structure the project so it could later be packaged with Tauri, but do not add Tauri now.
-
----
-
-## Development approach
-
-Do not attempt every requested feature immediately.
-
-First:
-
-1. Inspect this specification.
-2. Create concise architecture and interaction documents.
-3. Scaffold the application.
-4. Implement a small but functional vertical slice.
-5. Add automated tests for geometry and transformation behavior.
-6. Document later implementation stages.
-
-Prefer a small working editor over a broad nonfunctional interface. Do not add placeholder controls for future tools unless clearly marked as unavailable.
-
-Make sensible implementation decisions without stopping for minor questions. Record important assumptions in the documentation. Ask only when a decision would fundamentally change the architecture or required behavior.
+The target is a local browser application. The code should remain structured so optional packaging or deployment targets can be added later without making packaging concerns part of the core editor model.
 
 ---
 
@@ -612,7 +595,7 @@ Initial behavior:
 - Keep distance and falloff functions pure and unit tested.
 - Design for an optional Euclidean-distance mode later.
 
-For the first milestone, proportional editing applies to anchors. Do not silently apply it to unselected handles as separate control points. Attached handle endpoints follow affected anchors because handle vectors are relative. Explicit proportional editing of independent handles may be added later.
+Proportional editing currently applies to anchors. Do not silently apply it to unselected handles as separate control points. Attached handle endpoints follow affected anchors because handle vectors are relative. Explicit proportional editing of independent handles may be added later.
 
 ---
 
@@ -658,71 +641,9 @@ Do not approximate subdivision by sampling.
 
 ---
 
-# First milestone
+# Core test coverage
 
-Implement a working vertical slice containing:
-
-1. Project scaffold and development scripts
-2. Strict TypeScript configuration
-3. Canvas with pan and zoom
-4. SVG page boundary
-5. Create a simple open or closed cubic Bézier path
-6. Import a basic SVG path
-7. Object Mode and Edit Mode
-8. Object, segment, anchor, and handle hit testing
-9. Independent anchor and handle selection
-10. Mixed anchor-and-handle selection
-11. Box selection of anchors and handles
-12. Active-element tracking
-13. Direct handle editing
-14. Modal Move, Scale, and Rotate
-15. Modal transforms on handle-only and mixed selections
-16. Pivot modes:
-    - selection median,
-    - selection bounding-box center,
-    - active element,
-    - individual origins,
-    - page center,
-    - 2D cursor
-17. Free, Vector, Smooth, Symmetrical, and Auto-smooth behavior
-18. Proportional Move for anchors
-19. Exact Bézier subdivision
-20. Patterned selection:
-    - incoming/outgoing,
-    - odd/even,
-    - every Nth
-21. Basic handle angle and length operations
-22. Reference-image loading and controls
-23. Undo and redo
-24. Clean SVG path import and export
-25. Copy complete path XML
-26. Copy path `d` data
-27. Unit tests for geometry, selection, transformations, handle constraints, falloffs, subdivision, and serialization
-28. Required documentation
-
-At the end of the first milestone, the user must be able to:
-
-- load and position a reference image,
-- create or import an open or closed Bézier path,
-- toggle Object and Edit modes,
-- select anchors, segments, and handles independently,
-- select mixed anchors and handles,
-- transform selections with Blender-style modal Move, Scale, and Rotate,
-- choose a transform pivot,
-- rotate multiple handles around Individual Origins,
-- select patterned groups of handles,
-- match handle angles or lengths,
-- use proportional Move on anchors,
-- change handle behavior and pair constraints,
-- subdivide a segment exactly,
-- undo and redo,
-- copy clean SVG path XML into Inkscape.
-
----
-
-# Required first-milestone tests
-
-Add tests covering at least:
+Tests should cover:
 
 ## Selection
 
@@ -777,7 +698,7 @@ Add tests covering at least:
 
 # Shrink/Fatten specification
 
-Implement after the first milestone is stable.
+Planned future operation.
 
 Shortcut: `Alt+S`.
 
@@ -916,7 +837,7 @@ Initial restrictions:
 
 # Later tools
 
-After the first milestone, implement in this order:
+Candidate future tools:
 
 1. Shrink/Fatten
 2. Inset
@@ -1065,7 +986,7 @@ Avoid building a large design system.
 
 # Documentation
 
-Create:
+Current project documentation:
 
 - `README.md`
 - `AGENTS.md`
@@ -1074,48 +995,3 @@ Create:
 - `docs/GEOMETRY.md`
 - `docs/ROADMAP.md`
 - `docs/SHORTCUTS.md`
-
-`AGENTS.md` must explain:
-
-- project purpose,
-- commands for running, testing, linting, and type checking,
-- architecture boundaries,
-- geometry conventions,
-- handle behavior and constraint conventions,
-- selection conventions,
-- keyboard conventions,
-- testing expectations,
-- deliberately out-of-scope features.
-
----
-
-# First response and execution
-
-Before writing substantial code:
-
-1. Summarize the proposed architecture.
-2. Identify important ambiguities, risks, or implementation traps.
-3. Propose the exact first-milestone file structure.
-4. State any assumptions being made.
-5. Then proceed without waiting for approval unless a decision would fundamentally alter the architecture.
-
-Run the application and tests as work progresses.
-
-Before declaring the milestone complete:
-
-- fix build failures,
-- fix TypeScript errors,
-- fix test failures,
-- run linting if configured,
-- verify the primary interaction flow manually,
-- update the documentation to match the actual implementation.
-
-At completion, report:
-
-- files created,
-- architecture implemented,
-- features working,
-- tests added and results,
-- known limitations,
-- exact commands to run the application,
-- recommended next development task.

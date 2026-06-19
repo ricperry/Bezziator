@@ -90,6 +90,8 @@ export const reshapeSegmentHandles = (
   }
   setHandleBehavior(start, "out", "free");
   setHandleBehavior(end, "in", "free");
+  start.pairConstraint = "independent";
+  end.pairConstraint = "independent";
   start.handleOut = add(start.handleOut, scale(delta, startWeight / denominator));
   end.handleIn = add(end.handleIn, scale(delta, endWeight / denominator));
   return updated;

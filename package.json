@@ -1,7 +1,24 @@
 {
   "name": "bezziator",
   "version": "0.1.0",
-  "private": true,
+  "description": "A browser SVG path editor focused on cubic Bezier geometry and Blender-style editing workflows.",
+  "license": "GPL-3.0-or-later",
+  "author": "Richard Perry",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ricperry/Bezziator.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ricperry/Bezziator/issues"
+  },
+  "homepage": "https://github.com/ricperry/Bezziator#readme",
+  "keywords": [
+    "svg",
+    "bezier",
+    "editor",
+    "vite",
+    "react"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",

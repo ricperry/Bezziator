@@ -4,15 +4,6 @@ Bezziator is a local browser SVG path editor focused on cubic Bezier geometry an
 
 The current application is a working React/Vite prototype with an app-owned path model, Paper.js canvas rendering, modal transforms, topology editing, SVG import/export, and focused handle/node tools.
 
-## License
-
-Bezziator is free software licensed under the GNU General Public License,
-version 3 or, at your option, any later version.
-
-Copyright © 2026 Richard Perry.
-
-See [LICENSE](LICENSE) for the complete license terms.
-
 ## Getting Started
 
 ```sh
@@ -78,6 +69,7 @@ See `docs/SHORTCUTS.md` for the complete shortcut and mouse-modifier list.
 - `src/canvas`: Paper.js rendering and canvas pointer/keyboard adapter.
 - `src/components`: toolbar, side panel, status bar, and hints overlay.
 - `docs`: current architecture, geometry, interaction, roadmap, and shortcuts documentation.
+- `docs/DESIGN_SPEC.md`: design reference material and future-operation notes.
 
 ## Known Limitations
 
@@ -85,3 +77,11 @@ See `docs/SHORTCUTS.md` for the complete shortcut and mouse-modifier list.
 - Proportional editing currently affects Move operations for anchors, not Scale or Rotate.
 - Alignment and several side-panel utilities operate on selected refs but have minimal UI affordances.
 - Browser-level interaction tests are not present; coverage is concentrated in pure core modules and reducer tests.
+
+## License
+
+Bezziator is free software licensed under the GNU General Public License, version 3 or, at your option, any later version.
+
+Copyright (C) 2026 Richard Perry.
+
+See [LICENSE](LICENSE) for the complete license terms.

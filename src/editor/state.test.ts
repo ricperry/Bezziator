@@ -1029,6 +1029,8 @@ describe("segment direct manipulation", () => {
     b.id = "b";
     a.handleOut = vec(40, 0);
     b.handleIn = vec(-40, 0);
+    a.pairConstraint = "smooth";
+    b.pairConstraint = "smooth";
     const path = createPath([a, b], false);
     path.id = "path";
     const editState = {
@@ -1051,6 +1053,8 @@ describe("segment direct manipulation", () => {
     expect(previewPath.nodes[1]!.position).toEqual(vec(120, 0));
     expect(previewPath.nodes[0]!.handleOut.y).toBeGreaterThan(0);
     expect(previewPath.nodes[1]!.handleIn.y).toBeGreaterThan(0);
+    expect(previewPath.nodes[0]!.pairConstraint).toBe("independent");
+    expect(previewPath.nodes[1]!.pairConstraint).toBe("independent");
 
     const confirmed = editorReducer(preview, { type: "confirm-segment-reshape" });
     const undone = editorReducer(confirmed, { type: "undo" });
