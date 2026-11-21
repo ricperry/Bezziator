@@ -1,0 +1,12 @@
+## main...origin/main
+ M docs/SHORTCUTS.md
+ M src/canvas/PaperCanvas.tsx
+ M src/components/SidePanel.tsx
+ M src/core/geometry.test.ts
+ M src/core/selection.test.ts
+ M src/core/selection.ts
+ M src/core/svg.ts
+ M src/styles.css
+?? "ChatGPT Image Jul 7, 2026, 01_22_46 PM.png"
+?? SpectrumBreakpoint.png
+?? bezziator(2).svg

@@ -1,113 +1,87 @@
-# Interaction Model
+# Interaction contract
 
-Bezziator uses a canvas-focused, Blender-like workflow with Object Mode for whole paths and Edit Mode for path control elements.
+Status: implemented Blender-oriented workflow within the [current matrix assessment](../ProgressTracker.md#required-matrix-assessment--local-capability-set-delivered) and documented limits. [R2_NATIVE.md](R2_NATIVE.md) retains the historical first native slice; optional/deferred shortcuts are identified below. R0 numeric/snap/target details are defined in [GEOMETRY.md](GEOMETRY.md). Defaults follow relevant Blender editing conventions, with deliberate 2D and GTK adaptations in [SHORTCUTS.md](SHORTCUTS.md).
 
-## Modes
+## Focus and command routing
 
-- Object Mode selects and transforms whole paths; node markers and handles are hidden.
-- Edit Mode selects and transforms segments, nodes, incoming handles, and outgoing handles.
-- Segment sub-mode creates Bezier paths through discrete endpoint, segment-start-handle, and segment-end-handle click phases.
-- Background adjustment mode routes Move, Scale, and Rotate to the loaded reference image while preserving normal path selection state.
-- `Tab` toggles between Object Mode and Edit Mode and clears the current selection.
-- Entering Edit Mode from Object Mode activates only selected paths. If no path is selected, Edit Mode starts with no active path; existing objects remain visible but their nodes and handles are hidden and non-editable.
+Canvas shortcuts apply only while the canvas has keyboard focus and the command is relevant. Text fields retain typing, selection, clipboard, Tab traversal, arrows, Enter and Escape appropriate to their widgets. Menus/dialogs own focus while open. Application actions use GTK actions and avoid duplicate key handling. A focused native text/numeric widget owns its text undo/redo; Ctrl+Z/Ctrl+Shift+Z must not also trigger session history. Session undo/redo applies from the canvas or an appropriate nontext context. Canvas numeric modal input remains part of the current session preview, not a competing document undo stack. Returning from dialogs restores sensible focus without unexpectedly starting a transform.
 
-## Canvas Navigation
-
-- Mouse wheel zooms around the pointer.
-- Middle-drag or `Alt` + drag pans the workspace.
-- The page bounds, 2D cursor, proportional radius, reference image, selected segment highlight, and selection overlays are drawn in the workspace.
-- The settings panel has a draggable splitter and keyboard resizing with `ArrowLeft` / `ArrowRight` when the splitter is focused.
+Tab toggles Object/Edit Mode only on the focused canvas. Object-to-Edit captures selected editable objects as a multi-object scope; no selection yields an empty scope. Existing unselected objects remain visible. New paths created in Edit Mode enter its scope. Leaving Edit Mode preserves object selection coherently without converting document content.
 
 ## Selection
 
-- Click selects the hit path, segment, node, or handle.
-- `Shift` + click toggles/adds to the current selection.
-- Empty-space drag in Edit Mode starts box selection.
-- `Shift` + box-select adds to the current selection.
-- Handles are selected independently from their nodes.
-- Zero-length handles are coincident with their node: the first click selects the node, then repeated clicks cycle through incoming handle, outgoing handle, and back to the node.
+Object, subpath, segment, anchor and each handle side are independent refs; active is separate from selected. Edit picking has no target-type dropdown: eligible node/handle markers inside the screen hit region take priority over segments, with nearest controls first. Shift-click adds/toggles mixed refs directly. Plain re-click retains the chosen target for dragging; Alt-click cycles coincident refs and the visible segment's subpath, while Alt+Shift cycles and adds/toggles. Locked/hidden/out-of-scope refs remain excluded. A subpath is never an automatic first hit over its segment.
 
-## Visual Feedback
+B/blank-drag selects controls inside the box plus crossing segments only where none of that segment's own eligible endpoint/facing controls is inside. This permits mixed points and unrelated middle segments without incident-edge or parent-owner domination. A selects nodes/actual handles in Edit (objects in Object Mode); Alt+A clears. Invert uses the union of explicitly selected kind families, handles including both sides, and defaults to the point universe when empty. Explicit Object refs in Edit retain an Object-family universe within Edit scope; ordinary node/segment selection never automatically adds parents. Named Select All Nodes/Handles/Segments/Subpaths and Incoming/Outgoing commands retain type-specific bulk selection without gating direct picks.
 
-- Selected segments draw with a highlighted curve overlay.
-- Selected groups draw a dashed bounding box.
-- Pivot lines connect selected refs to the current transform pivot or to each selected ref's own pivot in Individual mode.
-- Node markers are square for aligned nodes and same-sized diamond markers for Free or Vector nodes.
-- Handle markers remain round; unselected handles are dimmed in Edit Mode.
-- The hints overlay shows mode, active tool, operation, modal values, pivot, cursor, selection counts, bounds, active item, zoom, and status.
+Selection tools in menu/F3 and the compact inspector menu include Invert, Same Kind as Active, Linked±, Shortest Route and all Incoming/Outgoing handles. L adds the pointed kind in its connected subpath; Shift+L subtracts. Ctrl+LMB on an anchor adds the shortest inclusive node route from the selected active anchor, or starts a new chain if that endpoint is unavailable/in another subpath. Route clicks resolve anchors before coincident-handle overlap cycling and never begin a drag; Ctrl snapping during an existing modal is unchanged.
 
-## Modal Transforms
+The collapsed Selection patterns controls target Nodes/Incoming/Outgoing without restricting direct picking. Odd/Even use human one-based positions; Every N/Starting At uses anchor ordinals, restarting per subpath and skipping absent controls without changing phase. Explicit patterns replace selection. Instant selection commands cancel any current preview first, return narrow Settings to the canvas and focus it; native text/SpinButton undo/Tab remain native. H/Shift+H/Alt+H hide selected/unselected/reveal manual hides. Slash toggles independent focus isolation; revealing does not exit focus. Object hides affect the path preview, Edit hides affect editing controls/highlights/interactions while base artwork remains. Numpad Decimal frames selection/returns the saved view; menu/F3 expose the same commands. Mode change exits focus but retains manual hides; New/Open resets editor visibility and frame return. All are transient, outside source/history/checkpoints.
 
-- `G` starts Move.
-- `S` starts Scale.
-- `R` starts Rotate.
-- `X` or `Y` constrains an active transform to one axis.
-- `Enter` confirms the transform.
-- `Escape` cancels the transform.
-- Left click during a modal operation confirms it.
-- Modal previews are recalculated from captured starting geometry and commit one undo entry on confirmation.
+## Modal operations
 
-Move, Scale, and Rotate operate on selected paths, segments, nodes, and handles. If the selection contains only nodes, the nodes' handles transform with them by default.
+G/R/S start transforms from the current selection; direct dragging uses the same transaction engine. The footer and optional on-canvas readout show operation, numeric input, units, axis, pivot, snapping and proportional radius. Numeric entry updates the preview without accumulating drift.
 
-In background adjustment mode, `G`, `S`, and `R` operate on the reference image instead of paths or controls. Move changes image position, Scale changes uniform image scale, and Rotate changes image rotation around the image center. `Escape` cancels an active background transform; pressing `Escape` again exits background adjustment mode.
+Enter or LMB confirms; Escape or RMB cancels. Confirm is one undo entry when changed, no entry when unchanged. Cancel restores exact content, topology, IDs, selection, active element and edit scope, including provisional duplicates/extrusions. A pointer release may confirm a direct drag when that gesture is explicitly documented, while keyboard-initiated modal commands remain active until confirmation.
 
-## Segment Sub-Mode
+In Edit/Select mode, dragging a picked segment reshapes it with fixed endpoints; the grabbed parameter is captured at press and release confirms the direct drag. A drag on an already selected segment preserves the other selected refs but reshapes only the grabbed segment. Ordinary plain-click selection stays unchanged. G still moves selected segment endpoints. **Reshape Selected Segments** in menu/F3/Segments inspector reshapes all selected segments at their midpoints; Enter/LMB confirms, Esc/RMB/focus change cancels. Numeric components, X/Y and Shift precision apply; snapping, proportional radius and pivots do not. Near-end grabs explain the interior requirement rather than changing the target.
 
-- `P` enters Edit Mode if needed and activates Segment sub-mode.
-- From Object Mode, selected paths become the Edit scope; with no selected paths, no existing paths enter the Edit scope.
-- If exactly one open-path endpoint node is selected, Segment sub-mode continues that path from the selected endpoint; otherwise the first click starts a new path.
-- The first click places the starting node.
-- Each ordinary segment then uses three clicks: endpoint position, segment start-handle endpoint, and segment end-handle endpoint.
-- The node-position phase draws a dashed preview line from the previous segment endpoint to the pointer.
-- Segment start and end handles are stored independently unless later node-type edits impose constraints.
-- `Enter` completes the current path using confirmed geometry. During handle phases, unconfirmed handle previews are discarded and the relevant handle remains zero-length unless already confirmed.
-- `Escape` cancels the in-progress Segment path and restores the document from before the sub-mode began.
-- `Ctrl+Z` and `Ctrl+Shift+Z` use normal undo/redo while preserving the matching Segment construction phase.
-- Clicking the starting node during node-position phase starts closure; the original starting node is reused, the closing segment remains visible while its start/end handles are placed, and completion returns to normal Edit Mode.
+During anchor-only Move, G toggles Curve Slide and Shift+G toggles Local Normal. Existing handle-only G/Shift+G locks remain; mixed refs stay ordinary Move. Slide travels along each adjacent source curve (clamped at the neighbor) or extends an open endpoint tangent; normal uses each node's frozen document-space normal. Menu/F3/Nodes inspector expose both actions, plus a slide-tolerance control configured before invocation. Numeric components/axes and Shift precision apply, with actual-delta readout and sampled fit estimate for slide. They do not inherit snapping, pivots or proportional influence. Undefined directions, cusp branch choice and fit failures explain their outcome without changing committed content.
 
-## Handle-Specific Interaction
+During Move with only actual cubic handles selected in Edit scope, G toggles captured angle lock and Shift+G toggles fixed length. These keys precede modal numeric capture and retain the entered value; they never affect native Entry text. Named Move Handles Along Angle / Move Handles With Fixed Length actions are also available through menu/F3/V and the inspector. Mixed selections retain ordinary Move. Locked readouts show the reference handle's actual projected delta; zero-direction cases explain why the captured endpoint remains unchanged.
 
-- Dragging a handle starts a Move modal on that handle endpoint.
-- During handle movement, `I` preserves the original handle angle and changes only magnitude.
-- Editing a Vector or Auto handle converts only that edited handle to Free.
-- If transformed handles break a Smooth or Symmetrical node constraint, the node converts to Free and the status message reports the conversion count.
+X/Y constrain an active transform. Outside one, X/Delete open the context delete menu, and Y is Split in Edit Mode. Ctrl toggles snapping against its baseline; Shift applies pointer precision without scaling entered values. Angular snapping uses the captured document-space reference and final 15-degree multiples defined in GEOMETRY. Wheel adjusts proportional radius during transforms; outside transforms it navigates according to the viewport mapping. Connected influence follows topology; ordinary influence uses document distance. Radius/falloff settings are visible and searchable.
 
-## Node Type Menu
+## Drawing and topology
 
-`V` opens the node type menu when one or more nodes are selected. The menu can set selected nodes to:
+Drawing inspector/menu/F3 exposes Pen, Straight Segments, Discrete Curves, Continue Selected Endpoint, primitives, Finish and Close. Pen clicks place points and drags set handles; Curve clicks confirm endpoint → first control → second control. Enter discards hover and finishes confirmed input; Esc/RMB cancels. Canvas Undo/Redo navigates provisional phases, with one final document entry. Click the visible opposite endpoint to close, or use Close and complete the two closing controls. Exactly one selected open endpoint is continued on tool activation; ambiguous selection starts a new path, while explicit Continue explains its precondition. New geometry joins Edit scope.
 
-- Free
-- Vector
-- Smooth
-- Symmetrical
-- Auto-smooth
+In-app drawing focus transfers discard hover but retain confirmed phases so inspector/menu/F3 Finish and phase Undo remain usable. Genuine application deactivation, including while command search is open, cancels drawing. Native text fields retain text undo/clipboard/Tab. N/inspector toggles keep confirmed drawing and clear hover/held input; transform modals still cancel. Starting drawing or successfully using Finish/Close from narrow Settings returns to canvas. Primitive size is in document units (0 chooses a visible default); primitives appear at canvas center. Pen remains a named tool rather than stealing P from Separate.
 
-Endpoint node conversion preserves the connected handle and adjusts the dangling handle when a type requires handle alignment.
+E invokes **Extrude Selection then Move** across all selected owners/components. Whole Object/Subpath ownership dominates; selected edges and adjacent selected nodes form runs; actual handle selections deliberately target their owning nodes. Runs become strips, uncovered open endpoints extend in place, and other isolated nodes grow line tips. Full closed contours keep complete fixed and opposite moving contours. Object-mode E temporarily displays moving controls, then confirms back to Object Mode selecting generated paths; cancel restores the original mode/selection exactly. Explicit Extrude Open Endpoints, Extrude Selected Chains and Extrude Nodes as Lines remain named inspector/menu/F3 actions.
 
-## 2D Cursor
+Shift+D duplicates selected objects or Edit pieces then moves; F connects suitable endpoints, M opens Merge, Y splits and P opens Separate. Duplicate and Extrude share numeric/axis/precision Move, Enter/LMB confirmation and exact Esc/RMB/focus cancellation, including zero-distance topology confirmation. Menu/F3/Topology inspector use the same actions and return from narrow Settings with first-motion rebasing. Contextual/chain/line construction Move keeps source/base fixed and disables proportional influence and G/Shift+G constraints. Unsupported curve/SVG or identity-bearing payload cases reject atomically without partly extruding other owners. SVG strip overlaps follow fill rules; they are not Boolean cleanup. Sampled offsets and other 2D extensions keep distinct names/settings.
 
-- `Shift+S` opens the 2D cursor menu.
-- Page origin places the cursor at `0, 0`.
-- Page center places the cursor at the center of the document page.
-- Active object places the cursor at the active ref's control point.
-- Free placement changes the active tool to cursor placement; the next canvas click drops the cursor.
-- `Shift` + right click places the 2D cursor directly.
+Idle canvas X/Delete opens a native delete menu with Cancel first; X remains a modal axis and native Entry Delete/Backspace/Ctrl+X remain text actions. The shared menu/F3/Topology inspector expose Delete Selection, Delete Owning Paths, Delete Nodes (Refit), Delete Segments, Collapse Handles, Open at Seam, Close Subpaths and Reverse Subpaths. Each instant edit commits once or rejects atomically; no extra confirmation dialog is introduced. Settings Delete returns to canvas before opening its canvas-anchored menu; other topology actions return/focus canvas after success. Configure the node-delete fit tolerance before invocation (0 = practical automatic tolerance). The status reports a sampled deviation estimate when applicable. Named Open preserves every seam edge; it is not a cyclic-edge toggle, and Alt+C remains pending.
 
-## Topology Commands
+Idle canvas F invokes Connect / Join Endpoints for exactly two open endpoint nodes; M opens a Cancel-first native Merge menu. Merge Nodes at Mean is also directly available through F3/Topology inspector and processes all eligible subpath groups. Covered handles add no topology targets. Dissolve Selected Nodes (Refit) reuses the existing configured node-delete tolerance and sampled fit status. These instant commands return from narrow Settings to the canvas, create one undo entry when changed, and leave native field input/cut/undo/Tab untouched. Ctrl+X Dissolve is still pending; no text shortcut is stolen.
 
-- `E` extrudes selected geometry. Connected node chains create closed extrusion strips; disconnected selected nodes create separate straight line extrusions. With a single open endpoint selected, it extends the existing curve from that endpoint.
-- `I` in Edit Mode duplicates selected segments as offsettable open curve extracts, or chooses the selected closed path / path containing a selected node or handle. If a node or handle implies an open path, it warns without changing geometry.
-- `Delete` or `X` deletes the current selection. If only handles are selected, the handle vectors collapse to zero instead of removing the handles.
-- `F` closes a selected open path or fills/joins two selected endpoints from different open paths.
-- `M` merges selected nodes at their median.
-- `B` breaks the selected node or segment.
+Idle canvas Y invokes Break / Split Selected Nodes; P opens a Cancel-first Separate menu. Named Rip Nodes then Move uses F3/Topology inspector, leaving V as the handle menu. Split affects all selected interior/closed nodes and preserves every edge; open endpoints stay unchanged. Rip selects only fresh outgoing copies in the existing Move owner; Enter/LMB confirms (including zero-distance topology), Esc/RMB/focus cancel restores the capture. Proportional and node/handle constraints are unavailable for that construction capture.
 
-## Side Panel Actions
+Separate Selected Pieces transfers all selected runs/subpaths/nodes into sibling SVG objects while keeping unselected edges and shared boundary twins. Native fields retain Y/P typing, clipboard, text undo and Tab. Instant actions and P menu return from narrow Settings to canvas; Rip uses the existing first-motion rebasing. Possible fill/overlap appearance changes belong in tooltips/usage guidance, not a persistent verbose footer.
 
-- Pivot selection: Median, Bounds, Active, Individual, Page, and Cursor.
-- Proportional Move toggle and radius control.
-- Alignment/distribution: Align X/Y, Space X/Y, Random X/Y.
-- Path tools: Add shape path (line, triangle, square, circle), Subdivide selected segment, Simplify, toggle Dissolve crossings for Inset/Outset, select incoming handles, select outgoing handles, select every other outgoing handle.
-- Handle tools: Match angle, Match length, Rotate selected handles by 15 degrees.
-- Reference image tools: load image, adjust opacity, enter background adjustment mode, and remove image.
-- SVG tools: import path data or a `<path>` element, copy path XML, copy `d`, and download an SVG document.
+V opens the per-side handle menu; selected anchors may target both sides deliberately. Handle-only selection never silently changes all nodes. Automatic-to-Aligned and Vector-to-Free transitions follow [GEOMETRY.md](GEOMETRY.md), not the prototype's Auto-to-Free rule.
+
+## Continuous canvas edit motion
+
+Mouse-driven Move/Rotate/Scale, direct Move/Reshape and Pen control drags request a one-shot Wayland pointer lock with relative motion. Once granted, geometry uses the continuous unbounded position while a canvas cursor is painted modulo the current canvas size. Overshoot, repeated crossings and reverse motion remain continuous. Move displacement is resolved from logical pointer coordinates before the linear document map; precision/zoom changes rebase the accumulated delta, so an exact closed motion in a fixed mapping remains an exact no-op. Shift precision, axes, numeric input and snapping remain owned by the existing operation; release/Enter drains pending relative samples before confirming. Internal footer reflow updates the canvas region without resetting accumulated motion; real window resize, unmap, capture loss or genuine deactivation cancels safely. Zoom anchors at the visible wrapped cursor.
+
+Capture is canvas-only and ends before fields, Settings, search and file dialogs; ordinary selection boxes/navigation never capture. The hardware cursor is hidden only after the compositor grants the lock and restored on teardown. Unsupported or denied capture keeps bounded absolute input, identified in the footer with its reason in the tooltip; painting alone is not claimed as unbounded input. No X11 backend is included. Pure input checks and affected private Sway normal/narrow workflows pass; [the guide](evidence/editing/pointer-wrap/README.md) records incremental binary coverage and limits.
+
+Wayland protocol discovery starts while idle, without locking the pointer. Eligible edits request capture immediately once those protocols are ready. If the pointer exits before the compositor grants the request, its pending one-shot request stays alive. After delayed-grant feedback, a fresh canvas reentry recreates a dormant request once, retaining the same edit's pointer displacement and numeric input. Each request has a separate protocol token so retired requests cannot attach or cancel a newer attempt. No retry repeats while the pointer remains inside. Actual loss after a granted lock still cancels; unavailable or explicitly declined capture retains bounded fallback without repeated requests.
+
+## Native shell and discoverability
+
+N toggles the right inspector. F3 opens command search with context-sensitive availability and shortcut labels. Context menus and inspector buttons call the same command registry as keyboard actions. Tooltips explain advanced options; avoid a persistent debug/hints panel as primary UI.
+
+Header New/Open/Save/Save As, Undo/Redo and menu actions use standard GTK behavior. Open/New/Close with dirty content offer Save, Discard or Cancel. A failed Save keeps the document open and dirty. File writes and native/plain export differ clearly in wording. Unsupported SVG objects show per-object edit/preview/preservation status without implying that they were discarded.
+
+Viewport pan/zoom and fit do not enter undo or dirty the file. Proposed mouse mapping: MMB drag pan, wheel zoom at pointer; provide visible zoom/fit and keyboard/menu alternatives for touchpads and devices without MMB. Reference images have explicit lock/visibility/opacity/transform controls and cannot intercept path editing while locked.
+
+## Live refinement
+
+Subdivide Selected Segments and Simplify Selected Subpaths use one captured-start preview. The inspector's new-nodes count (1–64) and simplify tolerance change the current preview, with Apply/Cancel beside them. N/Back and native field focus retain it; Enter in a field stays native. Canvas Enter/LMB or Apply confirms once; Esc/RMB/Cancel restores the capture. Search/file actions or actual window deactivation cancel. No reduction is a clean no-op. Simplify reports sampled document-unit deviation and can fail safely at its calculation limit; see [geometry](GEOMETRY.md#current-live-refinement). Affected native checks are recorded in the [refinement guide](evidence/editing/refinement/README.md).
+
+Duplicated inset/outset uses the same live refinement owner: **I / Duplicate Inset / Outset**, native distance/tolerance fields and optional Remove crossing loops. N/Back and field Enter preserve the preview; Apply/canvas Enter confirms once, Esc/Cancel restores source and selection. Zero distance keeps a duplicate on confirmation. Positive closed distance is material outset; positive open distance is directed right. See [geometry](GEOMETRY.md#duplicated-insetoutset) for sampled and compound limits; affected native checks are recorded in the [offset guide](evidence/editing/offset/README.md).
+
+Align X/Y, Space X/Y and Randomize X/Y use the existing live preview owner. Align reference and Strength are native controls; Space/Random use captured representative min/max and keep random samples stable. N/Back and field Enter/Tab preserve preview; canvas Enter/Apply confirms and Esc/Cancel restores. Copy Selected Path Element / Copy Selected d (local) copy the whole selected owning path through named actions, without taking over native Ctrl+C/Ctrl+V. Source-context/local-coordinate limits are in the tooltips. Affected native verification is recorded in the [Utilities guide](evidence/editing/utilities/README.md).
+
+## Tracing reference
+
+The collapsed Tracing reference inspector and shared F3/menu commands load/replace one PNG/JPEG/WebP reference, apply opacity, show/hide, lock/unlock and remove it. These are undoable SVG changes; replacement keeps pose and display settings. Load starts shown, locked and60% opaque. Native opacity input keeps text Enter/undo/Tab; Apply opacity commits once.
+
+Show and unlock, then choose Adjust Tracing Reference. Canvas G/R/S uses captured reference-only motion, existing numeric Move/axes/precision and continuous pointer wrapping; rotate/positive uniform scale use the image center. Path selection is unchanged, with no image-click picking or path snapping/proportional influence. Enter/LMB confirms once, Esc/RMB/focus interruption cancels the transform. Idle Esc, Select/Pen or another explicit path-tool route leaves Adjust; undo to an absent/hidden/locked reference and New/Open also reconcile it. Settings cancels active G/R/S as usual; fields/dialogs never capture the pointer. [Affected private Sway checks](evidence/editing/tracing-reference/README.md) pass incrementally, with the narrow native file-chooser limitation recorded.
+
+## Supported SVG path import
+
+**Import SVG Paths…** in F3/menu/inspector adds accepted SVG path/group/gradient content to the current document as one transaction; it never replaces Open. Successful import selects the new objects, extends Edit scope/focus, returns from Settings to the canvas in Select, and preserves the file binding. Cancel, malformed/unsupported input or failed composition preserves committed source/selection/history. The existing file owner handles chooser/busy/focus and local IO. See [supported composition limits](SVG_COMPATIBILITY.md#supported-path-import). [Affected native import](evidence/editing/svg-import/README.md) and [mixed-picking checks](evidence/editing/mixed-selection/README.md) pass within their recorded incremental normal/narrow scope.

@@ -1,0 +1,12 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; original owned runtime test fixture -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="800" height="600" viewBox="0 0 800 600">
+  <path id="curve" d="M100 160 C160 70 260 250 330 150 C380 100 430 90 480 160" fill="none" stroke="#0055cc" stroke-width="6"/>
+  <path id="hole" d="M120 330 L340 330 L340 500 L120 500 Z M180 380 L180 450 L280 450 L280 380 Z" fill="#d35029" fill-rule="evenodd"/>
+  <g transform="translate(480 320) rotate(12) scale(1.2 .8)">
+    <path id="transformed" d="M0 0 C40 -50 130 -50 170 0 L170 130 L0 130 Z" fill="#32a86c" stroke="#123a27" stroke-width="3"/>
+  </g>
+  <path id="locked" sodipodi:insensitive="true" d="M550 50 L740 50 L740 140 L550 140 Z" fill="#a886c3"/>
+  <path id="hidden" visibility="hidden" d="M540 190 L730 190 L730 260 L540 260 Z" fill="#ffff00"/>
+  <!-- Unrelated opaque content must survive all supported path edits. -->
+  <metadata xmlns:r="urn:bezziator:owned-runtime-fixture"><r:keep value="opaque">exact payload &amp; order</r:keep></metadata>
+</svg>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; original Bezziator native layout -->
+<interface>
+  <object class="GtkApplicationWindow" id="window">
+    <style><class name="creative-suite"/></style>
+    <property name="icon-name">org.bezziator.Editor</property>
+    <property name="title">Bezziator</property><property name="default-width">1160</property><property name="default-height">820</property>
+    <child type="titlebar"><object class="GtkHeaderBar"><style><class name="suite-header"/></style>
+      <child type="start"><object class="GtkBox"><property name="spacing">6</property>
+        <child><object class="GtkButton"><style><class name="suite-icon-button"/></style><property name="icon-name">document-new-symbolic</property><property name="tooltip-text">New document · Ctrl+N</property><property name="action-name">win.new</property><accessibility><property name="label">New</property></accessibility></object></child>
+        <child><object class="GtkButton"><style><class name="suite-icon-button"/></style><property name="icon-name">document-open-symbolic</property><property name="tooltip-text">Open SVG · Ctrl+O</property><property name="action-name">win.open</property><accessibility><property name="label">Open</property></accessibility></object></child>
+        <child><object class="GtkButton"><style><class name="suite-icon-button"/></style><property name="icon-name">document-save-symbolic</property><property name="tooltip-text">Save SVG · Ctrl+S</property><property name="action-name">win.save</property><accessibility><property name="label">Save</property></accessibility></object></child>
+        <child><object class="GtkButton"><style><class name="suite-icon-button"/></style><property name="icon-name">edit-undo-symbolic</property><property name="tooltip-text">Undo · Ctrl+Z on canvas</property><property name="focus-on-click">false</property><property name="action-name">win.undo</property><accessibility><property name="label">Undo</property></accessibility></object></child>
+        <child><object class="GtkButton"><style><class name="suite-icon-button"/></style><property name="icon-name">edit-redo-symbolic</property><property name="tooltip-text">Redo · Ctrl+Shift+Z on canvas</property><property name="focus-on-click">false</property><property name="action-name">win.redo</property><accessibility><property name="label">Redo</property></accessibility></object></child>
+      </object></child>
+      <property name="title-widget"><object class="GtkLabel" id="document_title"><property name="label">Untitled — Bezziator</property><property name="max-width-chars">18</property><property name="ellipsize">end</property></object></property>
+      <child type="end"><object class="GtkMenuButton" id="main_menu"><property name="icon-name">open-menu-symbolic</property><property name="tooltip-text">Main Menu · F10</property></object></child>
+      <child type="end"><object class="GtkButton"><style><class name="suite-icon-button"/></style><property name="icon-name">sidebar-show-symbolic</property><property name="action-name">win.settings</property><accessibility><property name="label">Settings</property></accessibility><property name="tooltip-text">Settings · Ctrl+, / N on canvas</property></object></child>
+    </object></child>
+    <child><object class="GtkBox"><property name="orientation">vertical</property>
+      <child><object class="GtkBox" id="body"><property name="hexpand">true</property><property name="vexpand">true</property>
+        <child><object class="GtkBox" id="canvas_column"><property name="orientation">vertical</property><property name="hexpand">true</property><property name="vexpand">true</property>
+          <child><object class="GtkFlowBox" id="tools"><property name="selection-mode">none</property><property name="min-children-per-line">1</property><property name="max-children-per-line">5</property><property name="column-spacing">6</property><property name="row-spacing">4</property><property name="margin-start">8</property><property name="margin-end">8</property><property name="margin-top">6</property><property name="margin-bottom">6</property></object></child>
+          <child><object class="GtkDrawingArea" id="canvas"><property name="accessible-role">img</property><property name="focusable">true</property><property name="hexpand">true</property><property name="vexpand">true</property><property name="tooltip-text">Select paths; Tab enters Edit Mode.&#10;G / R / S transform the selection.&#10;Enter confirms; Escape cancels.&#10;Middle drag pans; wheel zooms.</property></object></child>
+        </object></child>
+        <child><object class="GtkBox" id="inspector_column"><property name="orientation">vertical</property><property name="width-request">282</property>
+          <child><object class="GtkButton" id="back"><property name="label">Back to canvas</property><property name="visible">false</property><property name="action-name">win.back</property></object></child>
+          <child><object class="GtkScrolledWindow" id="inspector_scroll"><property name="hscrollbar-policy">never</property><property name="vexpand">true</property>
+            <child><object class="GtkBox" id="inspector"><style><class name="suite-inspector"/></style><property name="orientation">vertical</property><property name="spacing">12</property><property name="margin-start">12</property><property name="margin-end">12</property><property name="margin-top">12</property><property name="margin-bottom">12</property></object></child>
+          </object></child>
+        </object></child>
+      </object></child>
+      <child><object class="GtkBox"><style><class name="suite-statusbar"/></style><property name="spacing">8</property><property name="margin-start">10</property><property name="margin-end">10</property><property name="margin-top">6</property><property name="margin-bottom">6</property>
+        <child><object class="GtkButton"><style><class name="suite-icon-button"/></style><property name="icon-name">zoom-out-symbolic</property><property name="action-name">win.zoom-out</property><property name="tooltip-text">Zoom out</property><accessibility><property name="label">Zoom out</property></accessibility></object></child>
+        <child><object class="GtkLabel" id="zoom"><property name="label">100%</property></object></child>
+        <child><object class="GtkButton"><style><class name="suite-icon-button"/></style><property name="icon-name">zoom-in-symbolic</property><property name="action-name">win.zoom-in</property><property name="tooltip-text">Zoom in</property><accessibility><property name="label">Zoom in</property></accessibility></object></child>
+        <child><object class="GtkButton"><property name="label">Fit</property><property name="action-name">win.fit</property><property name="tooltip-text">Fit document · Home</property></object></child>
+        <child><object class="GtkLabel" id="status"><property name="hexpand">true</property><property name="xalign">0</property><property name="wrap">false</property><property name="ellipsize">end</property><property name="width-chars">1</property><property name="label">Select a path or choose Pen.</property></object></child>
+        <child><object class="GtkButton"><property name="label">Compatibility…</property><property name="focus-on-click">false</property><property name="action-name">win.compatibility</property><property name="tooltip-text">Read-only source, editing and preview capabilities</property></object></child>
+      </object></child>
+    </object></child>
+  </object>
+</interface>

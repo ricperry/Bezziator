@@ -1,0 +1,50 @@
+# Goal: deliver Bezziator's native node and handle editor
+
+Build a useful standalone Rust GTK4 editor with robust node and handle editing and the editing capabilities demonstrated in the archived web application. Retain the useful native improvements already implemented. Deliver the application and working creative workflows, rather than a general-purpose Inkscape replacement or an extensive validation toolchain.
+
+The user's 2026-10-30 priority is very rapid, Blender-familiar node editing for manual image tracing and compound paths. Favor direct selection, immediate keyboard/pointer edits and continuous motion with little workflow friction. Preserve existing capabilities, SVG appearance and safety guards; fill, stroke, gradient and mesh authoring are outside this editor's scope.
+
+The user activated this goal on 2026-10-21 and clarified its scope on 2026-10-23: “I never asked for booleans. I need robust node and handle editing, with the features that had already been implemented in the webapp demonstrator.” The demonstrated capability set remains substantial; this is not a reduced basic MVP. Booleans are excluded. The clarification also supersedes earlier assistant-added wishlist tools and exhaustive host/adoption/evidence gates. Proceed with coherent implementation without repeated routine stage permission.
+
+## Starting point
+
+Keep the existing four-crate core → SVG → Session → GTK application. It already has native drawing, Object/Edit scopes, independent refs, per-side modes, captured-start numeric/direct G/R/S, pivots, snapping, proportional editing, history and safe local SVG file workflows. Do not restart its architecture or remove useful native work. See [the tracker](ProgressTracker.md) for actual implementation and limits; requirements below do not imply completion.
+
+Inspect live Git state, [AGENTS.md](AGENTS.md), [DESIGN_SPEC](docs/DESIGN_SPEC.md) and relevant code before edits. Preserve unrelated work, root artwork and [the archive](archive/web-prototype/README.prototype.md). Its source/UI/tests are behavioral references, not an architecture to port or a correctness oracle. Recover meaningful helpers even when UI wiring was limited; do not shrink the expected editing set on that basis. Fix demonstrator defects instead of copying them.
+
+## Required editing capabilities
+
+| Area | Required behavior |
+| --- | --- |
+| Scope and selection | Object and multi-object Edit scope; new paths join Edit scope. Independent object/subpath/segment/anchor/incoming/outgoing refs and separate active ref. Additive click, coincident/zero-handle cycling, box, all/none, linked/shortest route, invert, same-kind and incoming/outgoing/odd/even/every-Nth patterns with clear ordering. Hide/reveal, focus and frame. Preserve compound subpaths and holes. |
+| Transforms and navigation | Pointer/direct and numeric G/R/S, axes, precision, signed/negative scale, units and captured-start previews. Deduplicate shared targets. Six useful pivots and movable 2D cursor. Retain native snapping, final-angle policy, ordinary/connected proportional G/R/S and radius/falloff controls. Pan/zoom/Fit with keyboard alternatives. During mouse-drag edits and G/R/S motion, wrap the pointer across opposite canvas edges while the accumulated edit vector grows/shrinks continuously (Blender-like); canvas only, never native text fields or dialogs. |
+| Handles and direct editing | Per-side Free/Vector/Aligned/Automatic and explicit Symmetrical pairs; mixed modes and generated-mode post-edit behavior. Match angle/length to active, rotate by 15°, collapse, and angle-lock/length-lock. Fixed-endpoint segment reshape, curve slide and local-normal anchor movement with live previews and stated fitting limits. |
+| Drawing | Line/triangle/square/circle primitives; discrete straight/curve construction phases and click-drag Pen. Continue an open endpoint, close, finish/cancel and phase-aware drawing undo within the Session owner. New geometry enters the current Edit scope. |
+| Topology | Endpoint extrusion and duplicate-then-Move; selected-chain duplicated strips and disconnected-node line extrusion. Delete paths/nodes/segments, collapse handles, open/close, connect/join endpoints, mean merge, break/split/rip, separate, dissolve and reverse. Operate on the intended selected targets, not accidentally only the first. |
+| Subdivision, simplify and offsets | Exact subdivision with live count control (including the demonstrated 1–64 range); simplify/refit with live tolerance; duplicated inset/outset of closed paths and selected runs; explicit crossing-cleanup option with honest sampled/fitting limits. Keep substantive strip/inset/slide/reshape tools in scope. |
+| Utilities | Align/space/random X/Y with active/bounds choices and undo. Capture random choices for stable previews. Copy the intended selected path/d text, rather than always the first path; retain native text clipboard behavior. |
+| Tracing reference | Load, position/transform, adjust opacity, show/hide, lock and remove a tracing image with cancel/undo. Keep reference and path interaction distinct; explain missing/unsupported image resources. No multi-reference asset manager is required. |
+| Documents | Safe New/Open/Save/Save As, dirty prompts, undo/redo and saved checkpoints, conflict/error handling, supported SVG path import and usable SVG output. Native SVG Save is the primary working/output equivalent of the demonstrator's file workflow. Import must not silently discard the current document. Legacy .bezvg migration is optional. |
+| Native workflow | Every required edit has a usable menu/search/inspector or direct-manipulation route, clear selection/active cues and status. Preserve GTK text input/undo/clipboard/Tab, default Cancel for destructive decisions, sensible focus, normal/narrow layouts and large text. |
+
+Full geometry Cut/Paste infrastructure, direct nonduplicating Shrink/Fatten, and a comprehensive Plain/Paths-Only export/loss-report framework are not prerequisites for this demonstrated editing scope. Native SVG output and path-text copy remain required. Knife, bevel, shear, perspective/cage deformation and Polybuild were later wishlist items and are outside the current goal, alongside booleans. Keep existing code and historical notes; do not delete implementations under this scope correction.
+
+## Robust behavior and SVG safety
+
+Keep finite double-precision geometry, stable identities and local/document/viewport mappings outside GTK. Session owns the authoritative SVG/geometry aggregate and one history. Each modal edit recomputes from a captured start, commits one changed transaction, and creates no dirty/history change for a no-op. Cancel restores geometry, source, topology and selection; undo/redo restores matching state. Drawing may have provisional phase steps without introducing another document history.
+
+Use the existing namespace-aware SVG preservation and safe file implementation. Preserve unrelated content, styles, transforms, metadata, IDs/references and unsupported nodes; native Save must not drop them. Ordinary Open/Save must not silently normalize geometry. Keep conservative guards for unresolved CSS, effects, clones, metadata or coordinate semantics; report the affected limitation and leave source intact. Never edit d underneath an unresolved live effect. General SVG authoring, universal Inkscape editability, comprehensive Bake/adoption machinery, host parity, plugin/ABI integration and an adoption brief are not completion gates.
+
+For exact operations, test exact geometry/identity consequences. For sampled/fitted tools, document the practical tolerance, endpoint behavior and known limitations; test representative error cases and fail safely when unsuitable. Cover finite/degenerate inputs, coincident points, closed seams, multiple selections and transformed geometry as relevant. Do not impose a universal mathematical-certification/resource-accounting program on every feature, and do not describe a sampled cleanup as a general Boolean solver.
+
+Target Fedora/GNOME/Wayland and AMD with native GTK4 and a complete CPU path, without mandatory GPU setup or a browser shell. Retain the current flat inspector/canvas workflow. Blender-style canvas shortcuts remain context-local; native entries and dialogs own their text input and focus.
+
+## Delivery and verification
+
+Implement coherent missing editing groups directly on the existing core/SVG/Session/GTK stack. Start with useful node/handle controls and direct segment editing, then complete the other required groups. The older R0–R6 labels and evidence remain historical tracking, not a dependency chain requiring exhaustive R3 interoperability campaigns before editing features can ship.
+
+Use focused tests for the changed invariants and actual app checks for affected interactions, including cancel/undo and Save when relevant. Run normal format/test/Clippy/build checks as appropriate to source changes; reuse unchanged checks. Inspect representative normal/narrow/large-text output for UI changes. Use verified owned GUI isolation, never the personal desktop/browser. Interoperability or performance claims require relevant checks, but broad host/platform certification is not required to deliver a missing tool.
+
+Keep a concise tracker/handoff, practical build/run/use instructions, known limitations and representative screenshots. Reuse evidence; do not create repeated manifests, version bundles or exhaustive campaigns for wording and routine changes. Archived tests, source review and screenshots each support only what they actually show. Do not fabricate human acceptance or universal SVG/platform guarantees.
+
+The goal is a working local editor covering this capability set with dependable direct editing, cancel/undo and safe SVG use. Do not mark missing tools complete, or replace them with documentation, scaffolding or indefinite infrastructure work. Commit, push, publication, deployment, upstream contact, destructive changes and overwriting artwork still require explicit authorization. Follow the existing one-writer/delegation and license rules.

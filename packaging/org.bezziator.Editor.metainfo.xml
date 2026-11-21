@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.bezziator.Editor</id>
+  <name>Bezziator</name>
+  <summary>Edit SVG paths and Bézier nodes</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.ricperry"><name>Richard Perry</name></developer>
+  <description><p>A native path and node editor with Blender-style canvas interaction, drawing, node handles, topology, live refinement, tracing and source-preserving SVG documents.</p><p>Bezziator focuses on paths and nodes. Unsupported SVG content is retained, with explicit editing and preview limits.</p></description>
+  <launchable type="desktop-id">org.bezziator.Editor.desktop</launchable>
+  <url type="homepage">https://github.com/ricperry/Bezziator</url>
+  <url type="bugtracker">https://github.com/ricperry/Bezziator/issues</url>
+  <releases><release version="0.1.0" type="development" date="2026-10-28"/></releases>
+  <content_rating type="oars-1.1"/>
+</component>

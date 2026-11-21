@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; original proportional runtime fixture -->
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+  <path id="chains" d="M200 250 L300 250 L400 250 M300 250 L300 350" fill="none" stroke="#0055cc" stroke-width="5"/>
+</svg>

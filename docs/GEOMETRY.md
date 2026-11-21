@@ -1,112 +1,259 @@
-# Geometry
+# Geometry and identity contract
 
-Bezziator stores editable SVG paths as ordered cubic Bezier nodes. Each node owns one anchor position, an incoming handle vector, an outgoing handle vector, per-handle behavior, and a node-level pair constraint.
+Status: active contract; the R0 selected rules below settle implementation inputs and representative fixture requirements. The archive's page-pixel model and handle pair flags are historical, not binding.
 
-## Coordinates
+## Coordinates and numeric behavior
 
-- Page-space pixels are the canonical document coordinate system.
-- Viewport conversion lives in `src/editor/viewport.ts`.
-- Handle vectors are stored relative to their anchor.
-- A handle endpoint in page space is `node.position + node.handleIn` or `node.position + node.handleOut`.
-- SVG export emits document coordinates; viewport, selection, and editor metadata are not exported.
-- Segment sub-mode placement points are page-space points; future snapping can adjust those placement points before the editor stores them.
+Use finite `f64` values with explicit local-point, local-vector, document-point and viewport-point types. Reject NaN/infinity at command and serialization boundaries. Keep imported SVG local coordinate trees, nested transforms, units, `viewBox` and `preserveAspectRatio`; do not flatten everything into page pixels.
 
-## Path And Node Model
+Compose local → ancestors → SVG root/viewBox → viewport transforms explicitly. Handle endpoints in a node's local coordinates are `anchor + relative_handle_vector`; transform vectors with the affine linear part, never translation. Hit tolerance is in GTK logical screen units converted locally. Singular transforms permit preservation/preview but block edits requiring an inverse with an explanation.
 
-- A path is an ordered node list plus `closed`, `fill`, `stroke`, and `strokeWidth`.
-- A segment is represented by a start node and the next node in path order.
-- Open paths have first and last endpoint nodes.
-- Closed paths connect the final node back to the first node.
-- Imported straight lines are still stored as cubic-capable nodes with Vector handles.
+World-space multi-object commands map through each object's inverse. Nonuniform scale, reflection and rotation need fixtures for handles, arcs, winding and stroke effects. Destructive transform baking is a separate command with compatibility consequences. Inkscape's positive-down SVG Y axis stays intact; displayed angles and clockwise direction are defined in the transform contract rather than silently importing Blender's 3D axes.
 
-## Handle Behavior
+## Structure and selection
 
-Each incoming and outgoing handle has one behavior:
+An SVG path object contains ordered subpaths, each containing open/closed topology and typed segments: line, quadratic, cubic, elliptical arc. Preserve command semantics and shorthand/relative spelling when untouched. Editing may rewrite the affected command range deterministically without flattening other ranges. A closing `Z` is topology, not an automatic duplicate endpoint or a separate object.
 
-- `free`: preserve the current handle vector unless the user or a utility edits it.
-- `vector`: represent a straight segment with canonical one-third chord handles when recomputed.
-- `auto`: derive smooth handles from neighboring anchors when recomputed.
+Internal stable IDs identify objects, subpaths, anchors, segments, and incoming/outgoing handles independently. A segment ID does not depend on a mutable array index. Selection refs and active ref are transient. Segment selection may expose its endpoints for a command, but do not silently union unrelated selected handles. Each command defines target expansion/deduplication once so shared anchors transform once.
 
-Manual direct editing of a `vector` or `auto` handle converts only that edited handle to `free`.
+Preserve compound subpaths as one path, fill rule (`nonzero`/`evenodd`), winding and holes. Separation, joining, reversal and booleans define whether they change object or subpath structure. Style inheritance, markers and references are part of these commands' preconditions, not incidental serialization details.
 
-## Node Pair Constraint
+## Selection order and commands
 
-The node-level pair constraint controls how incoming and outgoing handles relate when a single handle is adjusted:
+Selection utilities enumerate objects, subpaths, anchors and segments in SVG/geometry source order, never identity-set order. Incoming and outgoing handles are distinct kinds; only actual cubic controls count, including collapsed controls. Pattern positions use the owning anchor's one-based ordinal, restart at every subpath and count a closed seam once. Odd selects1st/3rd/etc, Even2nd/4th; positive Every N and Starting At normalize phase modulo N. Patterns replace selection across eligible Edit scope and keep active only if it remains in the result, otherwise first eligible source-order result (or none). Host-visible/unlocked/unclipped object IDs are revalidated against document visibility/locks and Edit scope; selection itself needs no partial-mode conversion/adoption.
 
-- `independent`: handles can move independently. This is the Free node type.
-- `smooth`: handles stay collinear while preserving each side's current magnitude.
-- `symmetrical`: handles stay collinear and mirrored with equal magnitude.
+Invert acts only on the current pick/filter universe and preserves other selected kinds. Same Kind uses an eligible active ref, even if it was separately active/unselected. Linked adds/subtracts that same kind in only one connected subpath; Object/Subpath linked stays itself. Added linked elements use the pointed ref as active; removal falls back to an eligible remaining ref. Ctrl-click anchor route adds inclusive fewest-edge nodes from a selected active anchor in the same subpath; forward/source order wins closed ties. Otherwise it adds the clicked anchor and starts a new chain. The named route command requires exactly two eligible selected anchors and an active endpoint; it never chooses the first of many targets.
 
-When a transform changes both handles of a Smooth or Symmetrical node and the result no longer satisfies the constraint, the node is converted to Free and a status warning reports how many nodes changed.
+These commands only call selection state changes: no geometry/source/IDs/revision/checkpoint/history/redo edits. Backend selection changes reject an active operation; GTK first cancels the preview through the existing lifecycle. Existing A/box/plain-click/overlap selection rules stay unchanged. Hide/reveal/focus/frame follows the transient rules below.
 
-## Node Types
+## Transient visibility and framing
 
-The `V` node type menu applies these model changes to selected nodes:
+H hides selected refs, Shift+H hides unselected editable refs, and Alt+H reveals manual hides without selecting them. Object hide suppresses that path in disposable preview input; Edit hides remove controls/handle lines, highlights, picking and snap/influence participation while base SVG artwork remains. Subpath hide covers its descendants; hiding an anchor hides attached handles, while a segment/side hide is otherwise exact. Hidden anchors are excluded from ordinary proportional influence. Explicit Object/Subpath/Segment ownership and native constraints can still carry hidden dependent geometry; hiding a handle is not a geometry lock.
 
-- Free: both handles become `free`; pair constraint becomes `independent`.
-- Vector: relevant handles become `vector`; pair constraint becomes `independent`.
-- Smooth: handles become `free`; pair constraint becomes `smooth`.
-- Symmetrical: handles become `free`; pair constraint becomes `symmetrical`.
-- Auto-smooth: relevant handles become `auto`; pair constraint becomes `smooth`.
+Slash/KPDivide toggles a separate focus allow-set. Object focus isolates selected path previews; Edit focus keeps selected refs, anchor handles and segment endpoints/facing controls. Exiting focus preserves manual hides; Reveal clears only manual hides while focus remains. Mode changes clear focus, retaining manual hides. New/Open resets both. Dead refs are pruned after document/history changes, and copy-on-write selection normalization prevents undo/cancel from reselecting still-hidden refs. Linked/routes keep source topology but exclude invisible final refs; patterns retain original anchor ordinals.
 
-For endpoint nodes, type conversion modifies the dangling handle when possible and preserves the connected handle so the existing curve segment does not unexpectedly change.
+Numpad Decimal frames selected visible geometry and toggles back to the saved viewport; menu/search also provide Return View. Idle Period opens Pivot; keypad/main decimal remains numeric input during a modal. Frame uses transformed analytic curve bounds or anchor/handle points; a single point centers at current zoom, with no whole-document fallback. Return retains pan/zoom/autofit; explicit Fit, document edits and New/Open clear the saved return. Visibility/focus/viewport never author SVG, dirty state, history or checkpoints. Preview-only path suppression retains source nodes/IDs/references and is not a universal clone-isolation claim.
 
-## Selection Geometry
+## Handle modes
 
-- Paths, segments, anchors, incoming handles, and outgoing handles are separate selectable refs.
-- When only anchors are selected, Move, Scale, and Rotate include those nodes' handles by default.
-- When handles are selected directly, operations affect the handle endpoint and may convert edited handles to Free.
-- A zero-length handle shares its node's position. Clicking that position selects the node first, then repeated clicks cycle through coincident incoming and outgoing handles.
+The default user model follows Blender Bezier handles per side: **Free, Vector, Aligned, Automatic**. An incoming and outgoing side may have different modes. Do not port the prototype's `free/vector/auto` plus node pair constraint as the new public contract.
 
-## Pivots
+| Mode | Proposed editing behavior |
+| --- | --- |
+| Free | Directly controlled side, unconstrained by the opposite side. |
+| Vector | Neighbor-directed straight-side construction; manually moving that side changes it to Free. |
+| Aligned | Collinear opposite directions, retaining independent lengths when one side moves. |
+| Automatic | Recomputed from neighboring geometry; manually moving the side changes it to Aligned, following Blender's documented convention. |
+| Symmetrical extension | Explicit equal-length mirrored pair for SVG/Inkscape-oriented work; identified as a Bezziator extension rather than a Blender default. |
 
-Transforms can use these pivot modes:
+The R0 selected rules below specify Auto tangents/lengths, endpoint/degenerate behavior, mixed-side precedence, untouched-side transitions and recalculation. Test each transition with a pinned Blender version; do not claim byte-for-byte Blender geometry from labels alone. Explicit pair metadata may implement Symmetrical, but cannot replace the per-side modes or confuse them with Inkscape `nodetypes`.
 
-- Median: average of selected control points.
-- Bounds: center of the selected control-point bounding box.
-- Active: active selection ref's control point.
-- Individual: each selected item's own origin.
-- Page Center: center of the document page.
-- 2D Cursor: current cursor location.
+Imported handles are classified conservatively from source metadata plus geometry. Unknown semantics remain unknown/free until an explicit change. Never infer Auto merely from visually smooth coordinates or rewrite untouched `nodetypes` as if all per-side modes were representable there.
 
-Selection overlays draw the selection bounds plus faint lines from selected items to the active pivot points.
+## Transforms
 
-## Transform Geometry
+G/R/S affect resolved targets from a captured start. G accepts a distance/vector; R accepts signed degrees; S accepts a dimensionless factor including negative values. X/Y constrain the active operation; axis re-entry can select documented local orientation later. The R0 numeric grammar below covers sign, decimal, exponents, units, backspace and component entry without expression evaluation.
 
-- Move applies page-space delta and supports X/Y axis constraints.
-- Scale uses a signed projection from the transform start vector to the current pointer vector, so scale can pass through zero and continue into negative values.
-- Rotate uses the pointer angle around the selected pivot.
-- Proportional editing currently affects Move for selected anchors, using connected path distance and the configured radius.
-- During handle dragging or handle Move, `I` locks the original handle angle and changes only magnitude.
-- Segment sub-mode construction creates normal editable path nodes in Edit Mode. Endpoint placement adds the segment endpoint, start-handle placement edits the segment start node's outgoing-side handle, and end-handle placement edits the segment end node's incoming-side handle. When prepending to an open path, the corresponding incoming/outgoing sides are reversed to preserve path order.
+Pivots: median, bounds center, active element, individual origins, document/page center, and 2D cursor. Define median weights and object origins explicitly; do not switch definitions by selection cardinality. Handle-only transforms operate on endpoints then convert back to local vectors. Full-object transforms may preserve an affine instead of baking path coordinates.
 
-## Reference Image Geometry
+Connected proportional editing uses path adjacency/arc-length distance; ordinary proportional editing uses document-space distance. Define falloff, radius units, closed-loop distances, zero-length segments and frozen start weights. G/R/S share this machinery. Snapping uses document-grid, anchors, segments and angle increments with visible targets and deterministic priority. Ctrl temporary snapping and Shift precision apply consistently; the R0 rules below define final 15-degree reference snapping explicitly.
 
-- Reference images store opacity separately from geometric transforms.
-- Reference image position is the image center in page-space pixels.
-- Reference image scale is uniform and preserves the source aspect ratio.
-- Reference image rotation is stored in radians around the image center.
-- Background adjustment mode previews Move, Scale, and Rotate from captured starting image metadata and commits one undo entry on confirmation.
+## Drawing phases and continuation
 
-## Topology Geometry
+Pen click/drag, discrete Straight and discrete Curve share one session drawing operation. Curve placement confirms an endpoint (with actual collapsed cubic controls), then the first and second controls separately. Hover is provisional; Enter retains only confirmed topology/controls, including during either control phase. Drawing Undo/Redo restores confirmed phases without entering document history; new confirmed input clears phase redo, hover does not. Final changed strokes are one undoable edit; singleton/no-change finishes author nothing. Cancel restores exact source/selection.
 
-- Endpoint extrusion duplicates an open endpoint in place, creates a zero-length connecting segment, and moves the new node with the cursor until confirmed.
-- Multi-node extrusion splits selected nodes into connected chains. Chains with two or more connected nodes become closed extrusion strips; disconnected singleton nodes become separate straight line paths from the stationary duplicate to the moved duplicate.
-- Inset targets either selected segments or exactly one closed path. Segment selections may come from open or closed paths and are duplicated as open curve extracts before offset preview.
-- For node, handle, or whole-path selections, Inset chooses the owning path and requires it to be closed; open paths warn and do not change geometry.
-- Inset/outset samples the rendered cubic segments, computes a curve normal at each sample, and moves each sample by the offset amount. Positive offset moves outward for closed paths and to the right side of open segment direction; negative offset moves the opposite direction.
-- The result is a new editable approximation path and may contain more nodes than the source path. Generated samples become auto-smooth nodes, while preserved corners and dissolved crossings become Vector/Free corner nodes.
-- When Dissolve crossings is enabled, the sampled offset path is scanned for self-intersections during live preview. The first local loop is collapsed to a single corner at the current intersection point, and the process repeats until sampled self-crossings are removed or the path can no longer be reduced safely.
-- Concave regions may still produce approximate joins because this is not a Boolean or exact Bezier offset engine. Later work can add stronger clipping, join policies, and cubic refitting to reduce node count.
-- Deleting a selected handle collapses that handle vector to zero and does not change the node type.
-- Deleting nodes or segments removes topology and may split paths.
-- `F` closes an open path from one selected endpoint, or joins two selected endpoints from different open paths.
-- Joined endpoint segments preserve nonzero outgoing/connecting handles; they become straight Vector segments only when both connecting handles are zero.
-- `M` merges selected nodes at their median.
-- `B` breaks an open or closed path at the selected node or segment.
+Continuation accepts exactly one selected visible open line/cubic endpoint in Edit scope. Prepend preserves source direction; append/prepend changes only the connecting side plus native constrained/generated dependencies. Closing reuses the opposite original endpoint without another seam anchor. Retained IDs, compound subpaths, transforms/styles/opaque payloads stay intact. Topology authoring maps source spans and unknown private extras by stable ID; relative/smooth commands canonicalize only when their meaning would otherwise change. Normal edit guards remain. If explicit drawing produces no supported host nodetype projection (such as a two-node closed loop), only the validated host attribute is removed atomically; modes/IDs remain in accepted private state. New geometry joins Edit scope/focus without revealing old excluded controls.
 
-## Import And Export
+Line/triangle/square primitives use straight cubic Vector controls. Circle uses four Aligned cubic quarters (the usual approximation, not an exact circle). Placement is canvas-centered; size is document units, with an automatic visible default. Pen drags use Aligned pairs; discrete controls use Free, and existing manual Auto→Aligned/moved Vector→Free rules apply at changed endpoints. Unrelated Free controls remain fixed; incompatible paired requests fail atomically.
 
-Imported path data is normalized into app-owned cubic nodes. The importer handles absolute and relative `M`, `L`, `H`, `V`, `C`, `S`, `Q`, `T`, `A`, and `Z` commands. Quadratic curves and arcs are converted to cubic Bezier segments.
+## Duplicate and endpoint extrusion
 
-Export emits absolute `M`, `L`, `C`, and `Z` commands. Segments whose connecting handles are both Vector export as `L`; other segments export as `C`.
+Duplicate→Move resolves all selected pieces in source order: Object owns its subpaths, Subpath owns its contents, selected segments form connected runs (including the closed seam), and selected nodes imply edges only when both endpoints are selected. Remaining nodes become singleton subpaths. Covered handles add no topology; an uncovered handle rejects the whole request. One fresh sibling object per source object retains selected compound contours, inherited style/transform and opaque attributes. Internal/XML IDs are fresh; known private identities are remapped and unknown extras follow corresponding identities. Identity-bearing child payloads remain unsupported. At newly cut boundaries, Automatic becomes Aligned and incompatible Symmetrical pairs are retired without moving copied controls; whole copies keep their modes.
+
+The explicit Extrude Open Endpoints action supports every selected open line/cubic endpoint, including both ends of multiple compound subpaths; a singleton extends once in source-forward direction. Actual handles covered by explicitly selected endpoint nodes are accepted (including ordinary A selection); uncovered handles or other mixed ref kinds reject atomically. Each construction adds a coincident Vector cubic and changes the old connecting side to Vector, preserving its other side and existing geometry initially. Move uses the existing native generated/paired dependencies; Free opposite controls remain independent. Explicit topology seeds may omit unprovable host flags while retaining authoritative private IDs/modes, and accepted no-host private states may keep that omission during later edits. No existing host binding is silently discarded by ordinary Move.
+
+Both commands stage topology as the existing Move seed with original content/selection captured for exact cancel. Every preview recomputes from that seed; a changed topology commits once even at zero Move. Scope/focus adopts new geometry on confirmation; undo/redo and checkpoints stay with Session. Contextual E combines the endpoint and construction rules below in one captured operation; dedicated endpoint/chain/line actions remain available.
+
+## Selected-chain strips and node lines
+
+**Extrude Selection then Move (E)** first resolves whole Object/Subpath ownership, explicit segments and adjacent selected-node edges. Actual selected handles are explicitly normalized to owning anchors, so handle-only selections are valid extrusion targets. Covered targets are deduplicated. Maximal edge runs use the chain construction below; uncovered open endpoints extend their original subpath, while interior/closed isolated nodes use a base/tip line. All source objects/components are resolved before one provisional seed is installed. A later unsupported curve, preserved-source or copied-identity failure publishes nothing. Whole Object selection expands all its compound contours without a manual mode change. During Object-mode construction only the moving controls are targeted; confirm restores Object Mode with their owning paths selected, cancel/undo restore captured content, mode and selection. No geometry algorithm or approximation is added by this dispatch.
+
+Extrude Selected Chains partitions selected curves and explicitly node-induced edges into maximal source-order runs across all selected Edit objects/subpaths. Selected segments contribute exactly their own edges; only two explicitly selected nodes induce an intervening edge. Covered actual handles add no targets; uncovered handles/Object refs reject. Each open run becomes a closed sibling strip with a stationary forward rail, reversed moving rail (controls and per-side modes swapped), and Vector end connectors. Singleton runs become lines. Complete selected cycles retain two opposite closed contours, including every closing edge; this corrects the archive's incidental seam cut. SVG fill rules apply to overlaps; no Boolean cleanup is implied.
+
+Extrude Nodes as Lines deduplicates every selected node or owned curve endpoint and creates one new straight Vector base/tip line, including adjacent nodes or a single node. Both tools preserve the original source and same-parent style/transform context, use fresh identities, and map copied extras by origin; generated connectors have no fabricated origin. Only new open corners use rail-facing Free / connector-facing Vector modes with Symmetrical off to preserve copied curves. Interior modes remain; incompatible fixed-rail constraints reject safely.
+
+The existing construction Move selects only moving rails/tips. Original paths and base anchors/rails stay fixed; proportional influence and node/handle constraints are disabled for this capture in Session, not only GTK. Numeric/axes/snap/precision remain available. G/Shift+G explains the restriction without changing entered input or the valid preview. Cancel/undo/redo/checkpoints use the existing owner; even zero Move confirms newly created topology once.
+
+## Delete, collapse, open/close and reverse
+
+Delete Selection resolves all targets together: Object/Subpath ownership dominates; selected edges cut connectivity before selected nodes reconnect survivors. Delete Owning Paths removes entire SVG path objects from any selected owned refs. Delete Segments removes every selected edge and retains singleton nodes/components. Delete Nodes (Refit) reconnects each removed node run with fixed surviving endpoints and endpoint tangent directions where defined. It supports line/cubic fitting, with exact collinear removal where applicable; affected Q/Arc spans require explicit conversion. All spans are resolved before publishing, including mixed node/edge/handle targets.
+
+Node deletion intentionally changes shape. Its tolerance is in document units: 0 selects `max(0.01u, 10% of affected span length)`, while a positive value is an explicit tolerance. Existing bounded fitting/adaptive closest queries compute a **bidirectional sampled deviation estimate**, not a Hausdorff certificate. Final fitted/dependent spans are checked after native handle regeneration and any selected handle collapse. A finite, work, tolerance or incompatible-pair failure rejects the whole edit. Dissolve Selected Nodes (Refit) now exposes this same fitting engine and tolerance policy as a named action.
+
+Collapse Handles targets actual cubic controls (selected handles, both sides of nodes, facing sides of segments, or owned subpaths). It never materializes absent Line handles. Changed Automatic sides become Aligned and moved Vector sides become Free; native pair constraints may collapse a dependent opposite, while a Free opposite stays fixed. Already collapsed controls are exact no-ops, retaining modes and history.
+
+Open at Seam duplicates the stored first node and retains every edge/ID, converting a literal closing `Z` edge to Line. Close Subpaths adds an explicit straight seam without regenerating used curved controls. Exactly coincident compatible endpoints weld to the first node; incompatible native rays/modes or distinct opaque endpoint extras keep both nodes and add a zero-length Line. Cut/seam Automatic/Symmetrical semantics retire only as needed to preserve used control coordinates. These named commands are distinct from a cyclic edge toggle; Alt+C remains unimplemented.
+
+Reverse Subpaths targets owning subpaths once. Open order reverses fully; a closed path keeps its first seam node. Cubic controls and incoming/outgoing modes swap, quadratic controls stay, and arc sweep flips without conversion. Selection/active handles and transient manual-hide/focus handle sides follow the physical controls through commit/undo/redo. Reversal intentionally changes winding/marker direction; attributes remain preserved.
+
+All commands share atomic SVG/geometry publication and one history entry. Retained private extras follow stable IDs/origins; new bridges have no invented extras. Removing whole paths conservatively rejects preserved incoming href/resource/accessibility references, including descendant IDs. Unresolved source/style/LPE/private-state guards remain in force. Canceling the delete menu and failed/no-op commands leave source, selection and history unchanged.
+
+## Endpoint connection and mean merge
+
+Connect / Join Endpoints requires exactly two selected open endpoint nodes; covered handles add no targets. A selected active endpoint owns the result, otherwise source order chooses the recipient. The same component receives a straight closing edge without welding. Different components orient recipient-end to donor-start and concatenate with a straight edge, preserving every original point/used control and untargeted compound subpath. Cross-component joins currently support line/cubic components.
+
+Compatible cross-object joins require the same SVG parent and matching source attributes/solid-style context. Donor coordinates rebase through document space into recipient local coordinates; the joined path adopts recipient stroke scaling/compositing, so geometry correspondence does not promise identical stroke appearance under different transforms. Resource/compositing-dependent ancestry, unsafe incoming references, conflicting opaque metadata and unmappable retired payloads reject atomically. Nonuniform rebasing retires transferred Automatic modes to Aligned to freeze used controls. Physical handle sides/owners, manual hides and focus follow transferred geometry through undo/redo. Source XML IDs stay with retained objects; an exhausted donor object is retired only when safe.
+
+Merge Nodes at Mean processes every selected subpath group with two or more nodes, including nonadjacent nodes. Singleton groups remain selected/unchanged. The arithmetic mean is in document space; insertion uses the first selected source position while the active node ID survives, or stable-lowest ID when active is outside that group. Merged actual controls collapse to Free, Symmetrical clears, retained Free controls stay fixed, and generated neighbors regenerate coherently. New bypass edges receive fresh IDs; incompatible/unmappable opaque extras reject rather than disappear. This intentionally changes shape without a fit claim.
+
+Dissolve Selected Nodes (Refit) is a named route to the existing node-removal fitting/tolerance engine; it is not a second algorithm or undo owner. All commands commit one changed Session transaction and preserve exact undo/redo/checkpoints. Break/split/rip/separate use the edge-preserving partition rules below.
+
+## Edge-preserving Split, Rip and Separate
+
+Break / Split Selected Nodes resolves every selected node across Edit scope, accepting covered actual handles without adding targets. Open interior nodes split; open endpoints are no-ops. Closed cuts keep every edge, including the stored closing edge (a literal Close becomes Line). Each cut retains the original node ID on the incoming/fixed side and creates a fresh outgoing-side copy. Segment IDs/control coordinates stay; cut Automatic modes become Aligned and Symmetrical clears because the pair is disconnected. Per-ID extras copy through explicit origin maps.
+
+Rip Nodes then Move stages that same split in the existing captured-start construction Move, selecting only fresh outgoing copies. The original side stays fixed; numeric/axes/snap/precision remain available while proportional influence and node/handle constraints are disabled for this capture. Rip moving sides require line/cubic geometry; exact Split may retain quadratic/arc edges without conversion. Cancel restores source/IDs/selection/scope/visibility; even zero Move keeps changed split topology as one undo entry.
+
+Separate Selected Pieces transfers selected subpaths or exact edge runs into one sibling compound SVG path per affected source. Only explicitly selected anchor pairs induce edges; disconnected selected nodes become singleton output. Unselected edges/components stay, using fresh coincident boundary twins wherever needed. Selected leaf IDs transfer; only duplicated boundaries/new grouping IDs are fresh. An entirely selected SVG path already owns its geometry and is unchanged. Same-parent source/style/transform context and winding/fill-rule are retained; extracting a hole/run can still change filled/overlap appearance. Existing resource/reference/opaque-data guards reject unsupported ownership changes safely.
+
+Physical incoming/outgoing controls follow their own edge side/owner in selection and visibility. Shared manually hidden boundary markers remain hidden on both twins. Partition focus adopts new boundary leaves without adopting broad new Subpath groups, so old excluded interior controls stay excluded during preview, confirm and redo. One Session history owns all source/geometry and visibility lineage; no separate provisional history is introduced.
+
+## Topology and approximation
+
+Every operation has target rules, identity/remapping, style/reference policy, undo/cancel behavior and exact/approximate classification before implementation.
+
+| Operation | Contract direction |
+| --- | --- |
+| Draw / extrusion | Add provisional endpoints, strips or lines from the resolved selection; cancel removes all provisional topology and restores selection. E combines the existing endpoint/chain/line rules; explicit actions remain. |
+| Duplicate / separate / split / rip | Preserve original geometry unless explicitly moved; distinguish copied objects, new subpaths and disconnected topology. |
+| Join / close / merge | Define endpoint order, seam handles, welding tolerance and compound fill consequences; never silently join arbitrary interior anchors. |
+| Subdivide | Exact De Casteljau for cubics (and exact typed equivalents where supported); retain shape and order. |
+| Dissolve | Remove topology with an explicit fit/error policy; distinguish from Delete and handle collapse. |
+| Reverse | Reverse segment order, swap handle sides and arc direction; assess markers, dash behavior, winding and nodetypes. |
+| Simplify / refit / slide / reshape | Bounded deviation and endpoint/tangent constraints; preview can fail without committing. |
+| Offset / inset / outset / bevel | Generally approximations; specify joins/caps, self-intersection policy, winding, tolerance and node budget. |
+| Knife / booleans | Specify intersection tolerance, compound output, fill rule, open-path policy and robust degenerate handling. |
+| Shear / cage | Explicit affine or bounded deformation; preserve untouched source and report conversion needs. |
+
+Quadratic-to-cubic conversion is mathematically exact but still changes representation. Arc-to-cubic is approximate and requires an explicit conversion command and document-space tolerance, transformed-space error checking, bounded subdivision, and failure when the budget cannot meet the bound. Merely opening or saving a file never converts arcs.
+
+Approximation tolerances are measured against source geometry in a documented coordinate space, not “looks smooth” or fixed samples per curve. Record tolerance, achieved/tested bound and resource cap. Do not label sampled self-intersection cleanup an exact boolean. Tests must cover scale extremes, cusps, coincident points, loops, holes and transformed groups.
+
+## R0 selected editing rules
+
+These rules settle implementation inputs under the active goal; they are not implemented behavior. Reference: Blender 5.2.0 LTS `fbe6228777e7`, its pinned `curve.cc`, and the [original data-RNA probe](evidence/r0/blender_probe.py) with [captured output](evidence/r0/blender_probe.stdout.txt). Four point configurations × seven mode pairs ran successfully in background Blender. This proves setup/evaluation observations, not pointer-modal parity. Current geometry comparison and source provenance are linked in [R0_FEASIBILITY.md](R0_FEASIBILITY.md).
+
+### Per-side handles
+
+For nondegenerate Automatic handles, let `a=|P−Pprev|`, `b=|Pnext−P|`, and `t=normalize(normalize(P−Pprev)+normalize(Pnext−P))`. Independently implement incoming `−t·min(a,5b)/2.5614` and outgoing `t·min(b,5a)/2.5614` in local space. Missing endpoint neighbors are mirrored. Test unequal chords: pinned Blender source applies its cap sequentially, so the explicit symmetric formula is a documented approximation of its normal-case construction, not a universal exact Blender clone.
+
+Deterministic degenerate adaptation: singleton Auto/Vector collapses; a zero adjacent chord gives a zero same-side Auto handle and the remaining side has length `chord/2.5614`; apply the 5:1 cap only when both chords are nonzero. Both zero or antiparallel normalized directions collapse both Auto sides. The probe showed Blender can retain seeded handles in such cases; Bezziator deliberately avoids hidden old-coordinate dependence. Zero rays have no angle: angle-only commands are no-op with status, never an invented `atan2(0,0)` direction. Vector is one-third neighbor chord; an endpoint's unused side mirrors the available chord without creating a segment.
+
+Manual partial-side movement converts all Automatic sides at that anchor to Aligned; only a manually moved Vector side becomes Free. Free on either side suppresses pair alignment. With Auto/Aligned or Vector/Aligned the generated side drives the Aligned side's direction while retaining its previous length. Two Aligned sides retain separate lengths; the edited side drives. If both change directly, explicit active side wins, with incoming side as stable fallback. Symmetrical is an explicit equal-length mirrored extension. A Free opposite side is never silently moved by pair constraints. Setting one side's mode retains the other enum: this is a deliberate mixed-side adaptation, unlike Blender setters that may free the other Auto/Aligned side.
+
+Regenerate Auto/Vector when anchors/topology change in local object space. Whole-object affine transforms retain their transform and do not regenerate local handles. Edit-space nonuniform transforms may regenerate dependent handles: report that side effect, and apply an affine-exactness claim only to directly controlled points. Preserve unknown imported modes; smooth appearance alone never implies Auto.
+
+### Curve Slide and Local-Normal Move
+
+A nonempty anchor-only Edit selection can constrain Move: G toggles **Curve Slide**, Shift+G toggles **Local Normal**; handle-only selection keeps its angle/length bindings, and mixed refs keep ordinary Move. Named actions are **Slide Nodes Along Curve** and **Move Nodes Along Local Normal**. All input stays captured-start, using numeric Move components and axes before projection. Scalar input defaults to X; use Y input for a horizontal curve's normal. These constraints do not use snapping, proportional influence or pivots.
+
+Basis directions are document-space forward incident derivatives, with nonzero incident-control/chord fallback. Average available incoming/outgoing unit directions; an opposing cusp chooses outgoing with notice. Undefined direction leaves that node unchanged with notice. Normal projects onto n=(−ty,tx) and reuses anchor/attached-control translation plus native generated-handle regeneration.
+
+Slide projects input onto each frozen tangent, follows the adjacent seed curve by bounded arc-length inversion, and clamps at its source neighbor. An open endpoint's outward movement extends the real tangent; closed cubic seams wrap. Resolve every final landmark before fitting; equal ordered landmarks retain distinct IDs as a zero span, while crossing order rejects. Single-source spans use exact De Casteljau subcurves. Composite/extension spans use fixed-endpoint, nonnegative tangent-magnitude least squares with geometric parameter adjustment. A tolerance-sized near-zero blend preserves continuity; blended/final native constraints may alter an ideal endpoint tangent, so no exact tangent/whole-curve claim is made.
+
+The adjustable default tolerance is .01 document units. After native Auto→Aligned/moved Vector→Free and pair regeneration, compare all affected/dependent spans against adaptive source and result samples in both directions. Display the **sampled deviation estimate**, not a Hausdorff certificate. Sampling uses flatness tolerance/4 (minimum three subdivision levels, depth cap14, at most2048 samples/pass), closest-query tolerance/16, at most32 fitting iterations, 40 inversion steps and one shared 1,000,000-work cap. Tolerance/numeric/constraint failures retain the last valid preview and block confirmation; corners and endpoint extensions can require a smaller motion or larger tolerance. Literal Close/Q/Arc spans stay guarded; Line gains cubic controls only when bending needs them. IDs/topology/unrelated source stay intact, zero restores exact seed, and one existing transaction owns cancel/confirm/undo.
+
+### Fixed-endpoint segment reshape
+
+Direct Edit-mode segment drag captures only the grabbed stable segment and closest screen-space parameter at press; updates never recapture it. Other preselected refs remain selected but are not reshape targets. G retains ordinary segment endpoint Move. The named **Reshape Selected Segments** action requires a nonempty segment-only selection and targets every selected segment at t=0.5. Reject outside t∈[0.05,0.95] with an interior-drag hint; do not clamp.
+
+For b1=3(1−t)²t, b2=3(1−t)t² and D=b1²+b2², facing cubic controls move by b1·delta/D and b2·delta/D in document space. This minimum-norm Bernstein deformation moves the grabbed point with fixed endpoints; it does not preserve the original whole curve or tangents. An explicit nonzero Line reshape materializes equivalent one-third/two-third controls before bending; zero restores exact source without conversion. Literal Close, quadratic and arc targets stay guarded; existing source/transform guards remain.
+
+Reuse manual Auto→Aligned and moved Vector→Free transitions, affected constraints and a post-constraint requested-displacement check. Free opposite controls stay fixed; dependent constrained opposites may move. Incompatible adjacent/pair requests or finite/precision errors reject the whole update and block confirmation while retaining the last valid preview. Scale comparisons by ray/displacement, not a common translated origin. The same captured operation owns exact cancel, one changed commit and undo/redo. Reshape uses numeric Move components/axes/precision, without snapping, proportional influence or pivot behavior.
+
+### Constrained handle Move
+
+A nonempty selection consisting entirely of actual cubic handle refs in Edit scope can constrain Move. During canvas Move, G toggles angle lock and Shift+G toggles length lock; switching recomputes the same accumulated pointer/numeric input from the captured operation seed. Mixed selections keep ordinary Move. Named menu/search/inspector actions start either lock directly; no implicit line handles are created.
+
+For each captured anchor A and handle H, apply X/Y and numeric/precision rules to the document-space displacement first. Angle lock projects H+delta onto the captured **signed line** through A and H, so crossing the anchor is allowed. Length lock projects onto the circle of captured radius |H−A|. A captured zero ray stays unchanged with status; a length-lock candidate exactly at A retains captured H with status. Snap acquisition uses the projected reference endpoint and accepts only targets still reachable after axis filtering and projection. The readout shows its actual projected delta.
+
+Unchanged controls retain modes and source bytes. Changed controls use existing manual mode transitions and dependency regeneration; requested endpoints are rechecked and incompatible pair constraints reject atomically. Anchors/IDs/topology and unselected Free controls remain fixed. Confirm creates one changed history entry; cancel restores the exact capture.
+
+### Immediate handle utilities
+
+Match Handle Angle and Match Handle Length use a selected actual active cubic handle as the captured reference. Only selected actual cubic handle refs in Edit scope are targets; other selected ref kinds do not expand the operation. Angle matching retains each target's document-space length; length matching retains its document-space direction. Rotate Handles 15° rotates each ray positively in SVG document space about its own fixed anchor, without requiring an active driver. Existing transform/inverse and SVG editability guards apply; absent/line handles are not materialized.
+
+A collapsed active ray has no matchable angle. Collapsed targets stay unchanged under angle matching/rotation; matching zero length may collapse a target. A positive matched length on a collapsed target is rejected because its direction is undefined. Apply existing manual Auto/Vector and mixed/pair rules only at changed anchors; never author modes merely because an unchanged handle was selected. Dependent constrained sides may move, but Free opposites stay intact. Recheck all requested targets after regeneration and reject incompatible pair requests atomically. No-op/error preserves source, selection and history; a changed multi-path utility is one undoable source/geometry edit.
+
+### Numeric entry, coordinates and snapping
+
+Use ASCII decimal grammar `[+-]?(digits[.digits]?|.digits)([eE][+-]?digits)?` plus a permitted unit suffix, at most 128 characters. No expressions, division or percent. G defaults to root user units (`u`), with `px/mm/cm/in/pt/pc` at CSS 96px/in mapped through the root viewport. Under anisotropic viewBox mappings physical-distance input requires explicit X/Y or two components. R accepts degrees (default) or `rad`; S is dimensionless and accepts zero/negative values. Unconstrained G scalar means +X; explicit axis routes it there. Modal Tab/Shift+Tab cycles X/Y numeric components only on the canvas. Empty input restores pointer preview; incomplete/overflow input cannot confirm and retains the last finite preview. Native widget text behavior remains native.
+
+Commands operate in root SVG user space; X right, Y down, positive R clockwise, matrix `[cos,−sin;sin,cos]`. Keep local→ancestor→root and viewport mappings separate. Inversion requires a scale-relative conditioning/residual test, not an absolute determinant threshold. Reject singular/unstable mappings and numerical-envelope failures before mutation. Zero-scale Object transforms are legal content but block later inverse-dependent edits until resolved.
+
+Ctrl toggles snapping against its configured baseline. Shift gives ×0.1 pointer sensitivity anchored at the modifier transition; typed values are not scaled by pointer precision. Acquire within 8 GTK logical pixels and release at 12 pixels. Exclude moved refs and hidden/locked/out-of-scope targets. Rank eligible candidates by screen distance, then anchor > segment > grid, then paint order/stable ID/curve parameter. Apply axis constraints first; snap only to eligible locations satisfying them.
+
+Angular snapping aligns a **captured document-space reference to final 15-degree multiples**, including a typed R value when angular snap is explicitly enabled. Choose the active handle ray for handle-angle edits; for Object R use active object's transformed local +X ray; for Edit R use pivot→active participant, then first nonzero eligible ray in stable ref order. Common rotation aligns that active reference and preserves relative angles; Individual Origins may use each cluster's reference. If no nonzero reference exists, show that final orientation is undefined and offer explicitly labelled delta snapping. Ordinary typed R without snap is a signed delta. Ctrl+Shift retains 15-degree multiples while changing pointer precision. This is a designed adaptation; Blender's documented angle increment is not claimed identical. S snap step is 0.1. Readouts expose reference, final angle, delta and snapping state.
+
+### Targets, pivots and proportional influence
+
+Resolve and deduplicate stable refs once. A selected ancestor Object owns descendant transform targets. Subpath expands all anchors/handles; anchor always owns attached handles even in mixed selection; segment expands endpoints with their attached handles; explicit uncovered handle transforms its endpoint only. Keep pivot participants separate from controls: equal median weight per distinct selected/expanded anchor, explicit uncovered handle endpoint, or selected object origin; implicit attached handles add no weight. Bounds uses curve extrema excluding stroke. Object origin is explicit saved origin or local geometric bounds center mapped to document. Active pivot requires a valid active participant and never silently substitutes another.
+
+Individual Origins clusters selected objects, selected subpaths/connected segment islands, anchors with owned handles, and standalone handles around their owning anchor; higher-level ownership dominates. Cursor is explicit. Page center uses selected SVG page bounds, falling back to declared root viewBox when no page metadata exists.
+
+Freeze proportional weights from the captured start; radius changes recompute from that start. Ordinary influence is nearest document-space anchor distance across editable scope. Connected influence is shortest subpath-adjacency distance using document-space segment arc length; closing edge participates, zero-length edges cost zero, disjoint subpaths remain disconnected. Radius≤0 affects selected targets only. For `t=d/r`, Smooth=`1−3t²+2t³`, Linear=`1−t`, Constant=1 inside including boundary, zero outside. G uses `p+wΔ`, R uses `wθ`, S uses `1+w(s−1)` including zero/negative crossings. Attached handles follow their anchor; directly selected handle endpoints have weight1 and deduplicate. Object-origin influence, if offered, is separately named. Bound arc-length uncertainty below `min(r·1e−6,epsilon/8)` using recursive lower/upper bounds; fail when refinement cannot meet its cap.
+
+### Current live refinement
+
+Subdivide uses **1–64 new nodes per selected segment**, at equal parameter cuts. Object/Subpath targets expand owned edges; explicit segments and edges between explicitly selected adjacent nodes are deduplicated. Handles alone do not induce edges. Line, Quadratic and Cubic are exact typed subdivisions; literal Close becomes straight children sharing the original seam anchor. Arc subdivision stays guarded. The first child keeps the original edge ID; captured per-edge slot pools retain every generated identity across count changes, including later objects. Exact controls take precedence over stale generated/Symmetrical semantics: affected Auto becomes Aligned, affected Vector becomes Free, incompatible Symmetrical pairs retire, and opposite control coordinates remain fixed.
+
+Simplify targets all selected owning subpaths (Object expands all). It retains original nodes, open endpoints, closed seam/minimum three nodes, sharp or undefined tangent landmarks, repeated positions, and meaningful opaque metadata. Greedy reductions refit and check against the captured source, never a previously simplified preview. Its live tolerance is a **bidirectional sampled deviation estimate in document units**, after native mode constraints; it is not a Hausdorff certificate or a universal loop/topology guarantee. Tolerance 0 restores the exact source. Current fitting supports Line/Cubic; Q/Arc require explicit conversion. No reduction creates no history. Shared sampling work, at most 512 trials and a cooperative two-second preview deadline fail safely, retaining the last finite preview and blocking confirmation until corrected. This practical command policy supersedes the older universal certification proposal below for this feature.
+
+Count/tolerance controls update the active captured-start operation. Internal inspector focus and narrow Settings navigation preserve it; canvas Enter/click or Apply confirms once, Esc/Cancel restores exactly. Native field Enter and text undo remain text operations. Unrelated command search, files and genuine window deactivation cancel the preview. Affected native verification is recorded in the [refinement guide](evidence/editing/refinement/README.md).
+
+### Duplicated inset/outset
+
+The live duplicated offset constructs one sibling per source object and retains local transforms, style/fill context and original source. Whole Object/Subpath ownership and explicit selected edge runs are deduplicated; closed node/actual-handle picks without explicit runs choose their closed contour. Positive distance expands closed material boundaries and shrinks holes according to evenodd/nonzero nesting in document space (including reflection); negative insets. Touching/crossing original source boundaries and redundant nonzero source contours remain guarded because signed filled-side selection needs unambiguous original material ownership. These source guards are distinct from generated raw crossings/collisions, which are allowed. Open runs use the directed right normal, remain open, and retain source fill: SVG may implicitly close an open filled chain for painting.
+
+Line/Cubic offsets retain original source-span boundaries, exact lines and miter limit 4 with bevel fallback. Each regular cubic span first tries one cubic with analytic endpoint tangent directions and two nonnegative fitted handle lengths. Acceptance compares independently sampled true normal-offset geometry and a tighter flattened candidate in both directions; 32 interleaved true-normal stations supplement the adaptive verification mesh. A failed fit splits preferentially at an interior inflection, otherwise at a guarded worst-error station or midpoint. An ordinary inflection does not itself add a node. Output controls are Free/unsymmetrical; zero is an exact duplicate with original modes. Default tolerance is 0.25 document units, adjustable live, under a practical sampled/fitting policy rather than a certified bound. With **Dissolve crossings** off, raw offsets retain the entire directed normal-offset trace, including inverted intervals, cusp transitions, self-crossings, original open endpoints, reversed miter edges and globally inverted or colliding generated contours. Regular spans keep the existing whole-span fast path. Nonregular spans isolate normal-derivative sign changes using original analytic velocity/acceleration bounds, then fit every interval with its correct signed endpoint tangent; internal validation cells do not become editable nodes. The independent raw error check includes the full original normal trace, including tiny reversed and terminal branches. Actual source-tangent ambiguity, finite/resource/tolerance failures and source fill-side ambiguity still reject atomically. Monotone straight cubics retain the exact-line route.
+
+Optional **Dissolve crossings** (off by default) samples directed parameter intervals to propose intersections, using isolated normal-derivative sign changes as internal trace landmarks so small reversed arms remain visible, then refines their positions on the actual normal-offset curves (or exact miter/bevel Lines) with safeguarded Newton iteration. Both closed children are decomposed before classifying any branch: a composite negative area must not discard a valid child island. Every matching forward simple cycle is retained, while wholly inverted cycles are discarded by a derivative-direction proof. A mixed or unresolved candidate cannot be silently lost.
+
+When simple leaves still intersect, a matching-material leaf contains a reversed arm, or an all-forward opposite boundary can form a hole, a bounded per-original-contour half-edge arrangement splits all solved contacts, orders actual offset tangents (with stable one-sided curve-germ ordering at authored tangent cusps), propagates integer winding and extracts the selected material boundaries. It preserves every resulting island and hole; boundary polarity is recorded before fitting. Original-direction/forward checks remain independent of winding, so an everywhere-inverted circle still cannot become valid material. Cached leaf meshes serve intersection broadphase, winding/area and routing; only retained boundaries are fitted. Contiguous straight-through fragments of the same original curve are merged before fitting, preserving authored nodes and true crossing corners. This is per-contour dissolution, not a cross-object/contour Boolean union.
+
+Retained intervals use the existing tangent-constrained fitter and true-normal checks; deliberately removed intervals are outside the retained-branch error estimate. A bracketed inverted terminal arm of an open run can end at a solved cusp without a backward connector. One source contour may produce multiple copied subpaths. Their slots are keyed by captured source piece/run and island ordinal, in deterministic source order; revisits restore exact IDs, including after raw/zero/count changes. Distinct original parents retain collision guards; containment uses each parent's signed generated group, so a hole can belong to one of several outer islands or lie within a newly created void. Ambiguous tangencies/overlaps, inconsistent routing, real total collapse and finite/work/point limits still fail atomically. [Island/routing evidence](evidence/editing/offset-islands-20261030/README.md) supersedes the earlier single-branch limitation.
+
+[Full raw-trace evidence](evidence/editing/offset-raw-20261030/README.md) records the raw-versus-dissolved distinction and full-source checks. Intersection residual is at most the fitting tolerance/256; sharing a corner and its adjacent handle shifts are charged to the fitting budget. Final fitted crossing/material/compound-nesting checks apply to dissolved output only; they do not reject intentional raw inversions or collisions. Unsupported SVG/Q/Arc guards, copied opaque payload protection, exact zero, stable captured slots, one undo, cancel and Save validation remain unchanged. [Resolved-crossing evidence and limits](evidence/editing/offset-crossings-20261030/README.md) supersede the older sampled longer-branch cleanup policy in the [historical offset guide](evidence/editing/offset/README.md).
+
+Offset preview fitting uses a bounded eight-iteration tangent solver for original regular cubic spans and existing sampled stations for polyline spans. Polyline acceptance retains eight source-line stations and adaptive/minimum-three-level candidate stations; exact line distances to a tighter flattened candidate include its flattening error in the sampled estimate. A balanced local polyline bounds tree accelerates these geometric nearest-distance checks without changing the segment-distance predicate. [Whole-span fitting evidence](evidence/editing/offset-spans-20261030/README.md) records node counts, independently measured error, timings and conservative regularity limits. Final crossing verification samples Lines exactly and Cubics adaptively with the historical minimum of three subdivision levels, removing Slide's redundant minimum subdivision only for exact Lines. Expanded edge bounds skip disjoint pairs before the unchanged crossing/touch predicate. Buffers are limited to 8192 stations/depth 18 with the existing shared 1,000,000-work/two-second policy; unsupported SVG and geometric guards remain. Repeated identical captured requests reuse the last result, and batched relative pointer input accumulates before one final offset fit. Fresh I begins at 0u; field/Settings resumption retains its configured amount. [Many-segment repair evidence](evidence/editing/inset-latency-20261030/README.md).
+
+### Alignment, spacing, random placement and path-text copy
+
+Utility ownership is Object > selected Subpath > connected selected Segment run > uncovered Anchor > uncovered actual Handle. Higher owners suppress lower items and shared endpoints move once. Items follow object/subpath/source order; spacing sorts representative coordinates with source-order ties. Object/Subpath/multiple-edge runs use document curve-bounds centers, a single Segment uses its endpoint midpoint, and Anchor/Handle uses its point. Align uses Active item or captured representative-point bounds center. A covered active maps to its owning item's representative and stays fixed; an eligible separately active unselected reference supplies its own point. Space and Random always use captured representative min/max; the Align-reference control is irrelevant/disabled for them.
+
+Live strength 0–1 recomputes from the seed; random X/Y samples are generated once at capture and never reroll on refresh/revisit. Coordinate placements round their intended representative once to a representable translation, rejecting a nonzero move that disappears. Ordinary transform numeric guards remain intact. Partial translations reuse native modes/constraints; rigid Segment runs explicitly carry and validate facing cubic controls (manual Auto→Aligned, moved Vector→Free), while dependent native controls may move. Incompatible explicit pair requests reject the whole update. Zero/no-op authors no modes or history. The existing refinement owner provides Apply/Cancel, internal native focus/N/Back and exact undo/redo; affected native verification is recorded in the [Utilities guide](evidence/editing/utilities/README.md).
+
+Copy Selected Path Element / Copy Selected d (local) are read-only and copy the complete owning SVG path, including compound contours, even from selected leaves. One selected owner wins; multiple owners require an eligible active owner among them. The element is exact preserved source, including opaque children/attributes, and can depend on parent namespaces/style/transforms/resources; it is not a standalone export. Local d excludes own/ancestor transforms. Clipboard routes do not require geometry editability or change source/history. Native text clipboard remains separate.
+
+### Approximation and identity budgets
+
+Visible default deviation `epsilon=0.01` root user units, configurable above a numerical floor. Report the effective tolerance and certificate. Convert local bounds with the largest singular value of local→document, or certify directly in document space. Reserve a floating-rounding envelope (initial estimate `64·f64_epsilon·coordinateMagnitude·conditionEstimate`); if it exceeds epsilon/8, reject or require a suitable workspace transformation. Fixed samples alone never certify a deviation bound.
+
+Initial per-operation caps: subdivision depth32; 16,384 generated segments/input object; 65,536/transaction; 1,000,000 predicate/refinement work units; 256 MiB temporary work. Check cancellation/staleness between bounded work units. Aim for 16ms UI work slices and a cooperative 2s preview deadline; arbitrary external library calls are not assumed preemptible. A coarse preview must be labelled; confirmation needs the requested bound. Hitting any cap fails the entire transaction without a silent looser result. These are testable design limits, not measured responsiveness claims.
+
+| Family | Required numerical/topology policy before implementation |
+| --- | --- |
+| Affine/subdivision/reverse | Algebraically exact within floating envelope; line/quadratic/cubic subdivision and quadratic→cubic preserve shape. Retain arc parameterization/transform; general affine arcs require ellipse reparameterization, never implicit cubic conversion. |
+| Fit/simplify/dissolve | Fixed span endpoints and stated tangents except source cusps; preserve cusps/loops by default. Future fitting policies are set per command under the current GOAL. Curve Slide uses the practical sampled policy above, not a universal certificate. |
+| Cubic reshape | At captured interior parameter `t`, Bernstein coefficients `b1,b2` yield minimum-norm control displacement `b1Δ/(b1²+b2²)`, `b2Δ/(b1²+b2²)` with endpoints fixed. Reject ill-conditioned endpoint parameters. This hits the requested point, not the original whole curve. |
+| Offset/Shrink-Fatten | Directed-normal sign; filled-region inset/outset includes holes/fill rule; explicit round/bevel/miter joins, miter limit4; open output remains an open parallel chain unless named stroke-outline with butt/round/square caps. Split cusps/singular normal branches. |
+| Boolean/cleanup | Robust predicates, isolated intersections and winding arrangement; polygonal fallback needs feature clearance greater than its error envelope to certify topology. Ambiguous coincident/tangent cases fail explicitly. Sampled cleanup is not boolean proof. |
+| Bevel/knife | Trim bevel by arc length; exact line construction or bounded curve fit. Knife uses bounded intersection roots then typed exact curve split; overlap/on-edge policy must be named. |
+| Perspective/cage | Certify adaptive rational/polynomial deformation fits; reject homography denominator zero crossings. No fixed-sample correctness claim. |
+| Polybuild/extrusion | Repeated path-graph endpoint/create/connect/fill with degree≤2, never mesh faces. Contextual E combines endpoint, chain-strip and node-line construction; explicit variants share exact cancel. |
+
+Unchanged anchors/segments retain IDs. Subdivision keeps the original segment ID on its first oriented child, maps selection to all children, and selects active child by captured parameter (otherwise first child). Merge retains active anchor or stable-lowest fallback; split keeps first branch ID and allocates a duplicate for the second. Reverse keeps anchor/segment IDs while swapping incoming/outgoing refs and segment orientation; seam anchor identity stays stable. Fit/boolean return explicit lineage/remaps, preserve endpoints/landmarks where guaranteed, allocate new IDs for generated topology, remove stale refs, and choose coherent output selection/active. Preview IDs are allocated once per operation and reused; cancel restores allocator state as well as content, refs and scope.
+
+Concave outsets use the same material winding/union routing as insets, including a contained positive loop (winding 1/2) with no remaining inter-leaf contact. Phase landmarks affect dissolution candidates only, not raw construction or editable node count. A refined root may stop at the floating spatial floor when the parameter step is ill-conditioned, while retaining the tolerance/256 residual cap and all direction checks. Exact or extremely near stationary contacts can still reject atomically; this is a practical finite-precision policy, not a topology certificate. [Concave-outset evidence](evidence/editing/offset-outset-20261030/README.md).
+
+At an inward curved join of an open run, dissolved construction retains the full true normal arms plus a temporary connector carrying the incoming source axis. The existing parameter intersection solver trims the local overlap to the actual Q(t)=Q(s) corner. Moving just a sampled endpoint to a tangent miter could reverse its neighboring chord and hide that intersection. A surviving temporary connector remains inverted and guarded; it is not silently accepted as a bevel. Raw construction, closed-contour construction/routing, outward miter/bevel joins and exact Lines retain their existing policy. Open paths remain open and retain their normal-offset endpoints unless the separate terminal-fold policy applies. [Open-join evidence](evidence/editing/offset-open-20261030/README.md).

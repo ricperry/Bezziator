@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<?bezziator-fixture original?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; original Bezziator R1 fixture -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:i="http://www.inkscape.org/namespaces/inkscape" xmlns:f="urn:bezziator:fixture:foreign" width="200" height="100" viewBox="0 0 100 100">
+  <metadata><f:payload f:meaning="preserve"><![CDATA[opaque < & >]]></f:payload></metadata>
+  <path id="commands" i:label="Commands" f:d="foreign" d='m0 0 10 10 h5 v-3 l2 4 C20 10 25 10 30 20 s5 5 10 0 Q45 30 50 20 t10 0 A5 3 30 0 1 70 20 a5 3 30 0110 0 Z m40 40 l10 0 0 10 -10 0 z' fill-rule="evenodd"/>
+  <path id="solid" fill-rule="nonzero" d="M0 0L10 0L10 10Z M2 2L2 5L5 5Z"/>
+</svg>

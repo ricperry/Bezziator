@@ -1,9 +1,41 @@
-node_modules/
-dist/
-*.tsbuildinfo
+# Native build outputs
+/target/
+
+# Archived web runtime/build outputs; preserve archived source and lockfile.
+/archive/web-prototype/node_modules/
+/archive/web-prototype/dist/
+/archive/web-prototype/*.tsbuildinfo
+
+# Local environment and editor files
 .env
 .env.*
 .DS_Store
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+*.swp
+*.swo
+
+# Local distributable bundles
+/dist/
+
+# Machine-local agent setup, task handoffs and Python caches
+/.codex/
+/.agents/
+/docs/CODEX.md
+/nextPrompt.md
+__pycache__/
+*.pyc
+
+# Original personal artwork is retained locally, outside the public source payload.
+/ChatGPT Image*.png
+/SpectrumBreakpoint.png
+/bezziator(2).svg
+/assets/TestFile.svg
+/assets/test2.svg
+
+# Publish reports and required synthetic test inputs, not raw private-session bundles.
+/docs/evidence/**
+!/docs/evidence/**/
+!/docs/evidence/**/*.md
+!/docs/evidence/r3/research/native-inkscape-1.4.4/fixtures/*.svg
+!/docs/evidence/r3/research/native-inkscape-lines-1.4.4/fixtures/*.svg
+!/docs/evidence/creatiator-20261121/light-normal.png
+!/docs/evidence/creatiator-20261121/dark-large-settings-final.png

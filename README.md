@@ -1,87 +1,45 @@
 # Bezziator
 
-Bezziator is a local browser SVG path editor focused on cubic Bezier geometry and Blender-style Object/Edit workflows.
+A native Rust/GTK4 path and node editor with Blender-style canvas interaction and source-preserving SVG documents. Edit anchors, handles, segments, subpaths and objects; draw paths, refine curves, change topology, create offsets and trace images. Bezziator focuses on paths and nodes. The archived web prototype remains available as historical reference.
 
-The current application is a working React/Vite prototype with an app-owned path model, Paper.js canvas rendering, modal transforms, topology editing, SVG import/export, and focused handle/node tools.
+Part of [**Creatiator Suite**](https://ricperry.github.io/CreatiatorSuite/), alongside [Toniator](https://github.com/ricperry/Toniator) for halftones and [Chromiator](https://github.com/ricperry/Chromiator) for color mapping. The applications share native presentation code and an icon family while keeping their own creative workflows and documents.
 
-## Getting Started
+## Get the app
+
+The native Rust/GTK4 source is available in this repository. Local development Flatpak and AppImage builds are described in [Installing](docs/INSTALLING.md); this source update does not publish new binary releases. Build the native application or both package formats with [Building](docs/BUILDING.md). The current workspace version is 0.1.0.
+
+## First steps
 
 ```sh
-npm install
-npm run dev
+cargo run --locked --offline -p bezziator-app -- fixtures/r2/edit-workflow.svg
 ```
 
-The dev server binds to `0.0.0.0` so it can be opened from the local machine or another host that can reach the development environment.
+Select a path and press Tab to edit. G/R/S move, rotate and scale; type values, Enter confirms and Escape cancels. Curve/Pen draws paths. V opens handle modes; F3 searches commands. Settings contains the contextual editing controls. [The user guide](docs/USING_BEZZIATOR.md) explains the workflow.
 
-## Commands
+## Creative workflows
 
-- `npm run dev`: start the Vite dev server.
-- `npm run test`: run the Vitest suite once.
-- `npm run test:watch`: run Vitest in watch mode.
-- `npm run typecheck`: run TypeScript project checks.
-- `npm run build`: typecheck and build the production bundle.
-- `npm run preview`: preview the production build.
+Mix nodes, handles and segments directly with Shift selection; Alt cycles overlaps. Use Path for topology, handles, subdivision, simplify and duplicated inset/outset. Add supported SVG paths to the current document with File → Import SVG Paths. Load a separate tracing image with its own pose, opacity, visibility and lock controls.
 
-## Current Capabilities
+Native SVG Save preserves unsupported content, namespaces and unrelated source. Unsupported content can remain uneditable or have limited preview; [SVG compatibility](docs/SVG_COMPATIBILITY.md) describes the boundaries. [Review guides](docs/evidence/editing/README.md) record scoped native checks; the [public evidence policy](docs/evidence/README.md) distinguishes published reports from local raw sessions.
 
-- Object Mode and Edit Mode with independent selection of paths, segments, nodes, incoming handles, and outgoing handles.
-- Paper.js canvas rendering with pan, zoom, page bounds, reference-image display, selected segment highlighting, selection bounds, pivot lines, and a visible 2D cursor.
-- Modal Move, Scale, and Rotate for paths, segments, nodes, and handles.
-- Pivot modes: Median, Bounds, Active, Individual, Page Center, and 2D Cursor.
-- Proportional Move for selected anchors using connected path distance and an adjustable radius.
-- Segment sub-mode for discrete click-phase Bezier segment construction.
-- Node type menu for Free, Vector, Smooth, Symmetrical, and Auto-smooth nodes.
-- Endpoint extension, multi-node closed extrusion, disconnected-node line extrusion, closed-path and selected-segment inset/outset with optional crossing dissolve, delete/collapse, close path, fill/join endpoints, merge nodes, and break path.
-- Alignment tools for Align X/Y, Space X/Y, and Random X/Y over selected items.
-- Handle utilities for matching angle, matching length, and rotating selected handles.
-- Direct curve segment reshaping in Edit Mode without moving endpoint nodes.
-- Exact midpoint subdivision for selected segments.
-- SVG path import and export, including conversion of lines, quadratics, smooth commands, and arcs into cubic path nodes.
-- Reference image loading, opacity adjustment, background adjustment mode, and non-destructive Move/Scale/Rotate transforms.
-- `.bezvg` working-document save/open with reference image data and undo/redo history.
-- Undo/redo using document snapshots.
-- Hints overlay showing mode, tool, operation, pivot, cursor, selected refs, bounds, active item, zoom, and status.
-- Resizable settings panel with minimum panel and workspace widths.
+## Keyboard and accessibility
 
-## Interaction Summary
+Ctrl+N/O/S/Shift+S handles documents, Ctrl+W/Q closes through the safe dirty workflow. F10 opens Main Menu, F1 Help, Ctrl+? Keyboard Shortcuts, Ctrl+, Settings and F6 switches canvas/settings. Ctrl+0 fits and Ctrl++/− zooms. Canvas Ctrl+Z/Shift+Z/Y controls document history; native fields retain text undo and Tab traversal. [Shortcuts](docs/SHORTCUTS.md), [interface conventions](docs/INTERFACE_CONVENTIONS.md) and [accessibility](docs/ACCESSIBILITY.md) record shared behavior and known gaps.
 
-- `Tab` toggles Object/Edit Mode; Object-to-Edit activates only selected paths, or no paths when nothing is selected.
-- `P` enters Edit Mode if needed and activates Segment sub-mode.
-- `G`, `S`, and `R` start Move, Scale, and Rotate.
-- During handle Move, `G` toggles original-angle length editing and `Shift+G` toggles original-length angle editing.
-- During node Move, `G` toggles curve sliding and `Shift+G` toggles local-normal movement.
-- In background adjustment mode, `G`, `S`, and `R` transform the reference image instead of editable geometry.
-- `Ctrl+S` saves a `.bezvg` working document. Opening also accepts older `.bezziator` files.
-- `Ctrl+R` starts Subdivide preview; mouse wheel adjusts the new-node count and left click confirms.
-- `X` and `Y` constrain an active modal transform by axis.
-- `V` opens the node type menu when nodes are selected.
-- `Shift+S` opens the 2D cursor placement menu.
-- Drag a visible curve segment in Edit Mode to reshape it by adjusting its segment handles.
-- `N` toggles the hints overlay.
-- `E`, `I`, `F`, `M`, `B`, `X`, and `Delete` cover core path topology operations in edit workflows.
+## Documentation
 
-See `docs/SHORTCUTS.md` for the complete shortcut and mouse-modifier list.
+- [User guide](docs/USING_BEZZIATOR.md), [Installing](docs/INSTALLING.md) and [Building](docs/BUILDING.md).
+- [Authoritative goal](GOAL.md), [progress tracker](ProgressTracker.md), [design](docs/DESIGN_SPEC.md) and [roadmap](docs/ROADMAP.md).
+- [Architecture](docs/ARCHITECTURE.md), [interaction](docs/INTERACTION_MODEL.md) and [SVG compatibility](docs/SVG_COMPATIBILITY.md).
+- [Native evidence index](docs/evidence/editing/README.md), [R1 core](docs/R1_CORE.md), [R2 native](docs/R2_NATIVE.md) and [R3 files](docs/R3_FILES.md).
+- [Archived web prototype](archive/web-prototype/README.md).
 
-## Project Structure
+## Development
 
-- `src/core`: pure document model, geometry, selection, handles, transforms, topology, alignment, SVG import/export, and tests.
-- `src/editor`: reducer state, history integration, modal operation state, and viewport conversion.
-- `src/canvas`: Paper.js rendering and canvas pointer/keyboard adapter.
-- `src/components`: toolbar, side panel, status bar, and hints overlay.
-- `docs`: current architecture, geometry, interaction, roadmap, and shortcuts documentation.
-- `docs/DESIGN_SPEC.md`: design reference material and future-operation notes.
+The Rust workspace separates geometry, SVG preservation, Session history and the GTK adapter. The checked-in [creatiator crate](shared/creatiator/README.md) supplies the common stylesheet and system-theme bridge. Use the format/test/Clippy/build commands in [Building](docs/BUILDING.md). Builds are independent of sibling checkouts and registry publication. Fedora/GNOME/Wayland and AMD systems are targets, with a complete CPU path.
 
-## Known Limitations
+The local goal capability set and representative native workflows are documented in [the matrix assessment](ProgressTracker.md#required-matrix-assessment--local-capability-set-delivered). The publication snapshot passes 424 workspace tests. Private Sway evidence does not establish GNOME/Mutter, physical AMD, full screen-reader or human acceptance. User artwork remains preserved locally; the complete archived implementation is included in the source tree.
 
-- Numeric modal input is not implemented yet.
-- Proportional editing currently affects Move operations for anchors, not Scale or Rotate.
-- Alignment and several side-panel utilities operate on selected refs but have minimal UI affordances.
-- Browser-level interaction tests are not present; coverage is concentrated in pure core modules and reducer tests.
+## License and credits
 
-## License
-
-Bezziator is free software licensed under the GNU General Public License, version 3 or, at your option, any later version.
-
-Copyright (C) 2026 Richard Perry.
-
-See [LICENSE](LICENSE) for the complete license terms.
+Copyright © 2026 Richard Perry. GNU GPL version 3 or later; see [LICENSE](LICENSE). Built with Rust, GTK4, Cairo and resvg. The editable application icon is [assets/appicon.svg](assets/appicon.svg): the existing Bézier curve, nodes and handles on the common Creatiator tile. The same embedded SVG serves native launches and packages; PNG derivatives support packaged icon sizes. Bundled dependency notices and provenance accompany local packages.

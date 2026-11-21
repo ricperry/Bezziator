@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; original mapping/channel runtime fixture -->
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="20 30 300 200" transform="translate(20 10)">
+  <path id="red" d="M30 50L90 50L90 110L30 110Z" fill="#ff0000"/>
+  <g transform="translate(130 80) rotate(20) scale(1.2 .7)"><path id="blue" d="M0 0C20 -35 60 -35 80 0L80 70L0 70Z" fill="#0000ff"/></g>
+  <path id="alpha" d="M200 160L270 160L270 210L200 210Z" fill="#00ff00" opacity=".5"/>
+</svg>

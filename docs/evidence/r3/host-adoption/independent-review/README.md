@@ -1,0 +1,1 @@
+Read-only independent R3B2 SVG/session API probe. All custom mutation specimens generated in memory from original retained native Inkscape fixtures, not user artwork. See src/main.rs, results.json, stdout.txt and stderr.txt. Build target is isolated under this /tmp folder. No repository changes, GUI or native Save performed. This evidence does not establish whole-R3 completion.

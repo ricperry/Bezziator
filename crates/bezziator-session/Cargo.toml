@@ -1,0 +1,10 @@
+[package]
+name = "bezziator-session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bezziator-core.workspace = true
+bezziator-svg.workspace = true

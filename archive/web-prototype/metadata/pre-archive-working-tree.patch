@@ -1,0 +1,425 @@
+diff --git a/docs/SHORTCUTS.md b/docs/SHORTCUTS.md
+index 5c58805..87ad7a4 100644
+--- a/docs/SHORTCUTS.md
++++ b/docs/SHORTCUTS.md
+@@ -16,6 +16,7 @@ Keyboard shortcuts are handled while the canvas has focus unless a popup or moda
+ | `G` | Object Mode or Edit Mode | Start move transform for the current selection |
+ | `S` | Object Mode or Edit Mode | Start scale transform for the current selection |
+ | `R` | Object Mode or Edit Mode | Start rotate transform for the current selection |
++| `L` | Object Mode or Edit Mode, path(s) selected | Start simplification preview |
+ | `G` | Move transform of handle(s) | Toggle free movement / original-angle length editing |
+ | `Shift+G` | Move transform of handle(s) | Toggle free movement / original-length angle editing |
+ | `G` | Move transform of node(s) | Toggle free movement / slide along existing curve |
+@@ -60,6 +61,7 @@ Keyboard shortcuts are handled while the canvas has focus unless a popup or moda
+ ## Mouse Modifiers
+ 
+ - `Shift` + click: add to or toggle the clicked selection.
++- `Ctrl` + click a node: select the shortest anchor path from the active selected node to the clicked node; the clicked node becomes active for the next range selection.
+ - `Shift` + drag: box-select additively in Edit Mode.
+ - Dragging nodes, handles, or segments starts only after a small movement or short hold threshold, so minor click movement still selects.
+ - Drag a visible curve segment in Edit Mode to reshape the segment handles without moving endpoint nodes.
+diff --git a/src/canvas/PaperCanvas.tsx b/src/canvas/PaperCanvas.tsx
+index 5a5d44d..5763f22 100644
+--- a/src/canvas/PaperCanvas.tsx
++++ b/src/canvas/PaperCanvas.tsx
+@@ -1,6 +1,6 @@
+ import paper from "paper";
+ import { forwardRef, useEffect, useImperativeHandle, useRef, type Dispatch } from "react";
+-import { boxSelect, connectedSelectionRefs } from "../core/selection";
++import { boxSelect, connectedSelectionRefs, selectShortestAnchorPath } from "../core/selection";
+ import { editableControlPoints, hitTestControls, hitTestPathOrSegment } from "../core/hitTest";
+ import { parseRefKey, refKey } from "../core/refs";
+ import { controlPointForRef } from "../core/selection";
+@@ -258,6 +258,10 @@ export const PaperCanvas = forwardRef<PaperCanvasHandle, Props>(function PaperCa
+             dispatch({ type: "select-refs", refs: connectedSelectionRefs(state.document, hit.ref), additive: event.shiftKey });
+             return;
+           }
++          if ((event.ctrlKey || event.metaKey) && hit.ref.kind === "anchor") {
++            dispatch({ type: "set-selection", selection: selectShortestAnchorPath(state.document, state.selection, hit.ref) });
++            return;
++          }
+           dispatch({ type: "select-ref", ref: hit.ref, additive: event.shiftKey });
+           if (
+             hit.ref.kind === "anchor" ||
+@@ -512,6 +516,10 @@ export const PaperCanvas = forwardRef<PaperCanvasHandle, Props>(function PaperCa
+           event.preventDefault();
+           modalPointerScreenRef.current = pageToScreen(lastPointerPageRef.current, state.viewport);
+           dispatch({ type: "start-simplify", pointer: lastPointerPageRef.current });
++        } else if (key === "l") {
++          event.preventDefault();
++          modalPointerScreenRef.current = pageToScreen(lastPointerPageRef.current, state.viewport);
++          dispatch({ type: "start-simplify", pointer: lastPointerPageRef.current });
+         } else if (event.ctrlKey && key === "r") {
+           event.preventDefault();
+           dispatch({ type: "start-subdivide" });
+diff --git a/src/components/SidePanel.tsx b/src/components/SidePanel.tsx
+index bccf03d..28740b4 100644
+--- a/src/components/SidePanel.tsx
++++ b/src/components/SidePanel.tsx
+@@ -1,11 +1,12 @@
+ import { Copy, Download, FolderOpen, ImageOff, Minimize2, Plus, Save, Scissors } from "lucide-react";
+-import { useMemo, useState, type Dispatch } from "react";
++import { useMemo, useRef, useState, type Dispatch } from "react";
+ import { applyAlignmentOperation, type AlignmentOperation } from "../core/alignment";
+ import { createPrimitivePath, type PrimitiveShape } from "../core/document";
+ import { matchHandleAngle, matchHandleLength, rotateHandlesBy, type HandleSide } from "../core/handles";
++import { createHistory } from "../core/history";
+ import { patternedSelection, everyNthSelection } from "../core/patterns";
+ import { parseRefKey } from "../core/refs";
+-import { importSvgPathElement, exportPathData, exportPathElement, exportSvgDocument } from "../core/svg";
++import { importSvgPathElement, exportPathData, exportPathElement, exportSvgDocument, pathsToDocument } from "../core/svg";
+ import { subdivideSelection } from "../core/subdivision";
+ import type { EditablePath, BezziatorDocument, PivotMode } from "../core/types";
+ import { selectionForEditableScope, type EditorAction, type EditorState } from "../editor/state";
+@@ -33,9 +34,13 @@ const shapeOptions: Array<{ value: PrimitiveShape; label: string }> = [
+   { value: "circle", label: "Circle" }
+ ];
+ 
++const SVG_FILE_ACCEPT_EXTENSIONS = ".svg,image/svg+xml";
++const OPEN_FILE_ACCEPT_EXTENSIONS = `${WORKING_DOCUMENT_ACCEPT_EXTENSIONS},${SVG_FILE_ACCEPT_EXTENSIONS}`;
++
+ export const SidePanel = ({ state, dispatch, onSaveWorkingDocument }: Props) => {
+   const [importText, setImportText] = useState("");
+   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
++  const svgImportInputRef = useRef<HTMLInputElement | null>(null);
+   const activePath = state.document.paths[0] ?? null;
+   const pathData = useMemo(() => (activePath ? exportPathData(activePath) : ""), [activePath]);
+   const hasReferenceImage = Boolean(state.document.referenceImage.dataUrl);
+@@ -53,13 +58,17 @@ export const SidePanel = ({ state, dispatch, onSaveWorkingDocument }: Props) =>
+           Open
+           <input
+             type="file"
+-            accept={WORKING_DOCUMENT_ACCEPT_EXTENSIONS}
++            accept={OPEN_FILE_ACCEPT_EXTENSIONS}
+             onChange={(event) => {
+               const file = event.target.files?.[0];
+               event.currentTarget.value = "";
+               if (!file) {
+                 return;
+               }
++              if (isSvgFile(file)) {
++                openSvgFile(file, dispatch);
++                return;
++              }
+               readWorkingDocumentFile(file)
+                 .then(({ document, history }) => {
+                   dispatch({
+@@ -271,15 +280,41 @@ export const SidePanel = ({ state, dispatch, onSaveWorkingDocument }: Props) =>
+       <section>
+         <h2>SVG</h2>
+         <textarea value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="Paste path d or <path>" />
++        <input
++          ref={svgImportInputRef}
++          className="bz-hidden-file-input"
++          type="file"
++          accept=".svg,image/svg+xml"
++          onChange={(event) => {
++            const file = event.target.files?.[0];
++            event.currentTarget.value = "";
++            if (!file) {
++              return;
++            }
++            file
++              .text()
++              .then((source) => {
++                setImportText(source);
++                importSvgSource(source, state.document, dispatch, `Import ${file.name}`);
++              })
++              .catch((error: unknown) => {
++                dispatch({
++                  type: "status",
++                  status: error instanceof Error ? error.message : `Could not import ${file.name}`
++                });
++              });
++          }}
++        />
+         <button
+           type="button"
+-          onClick={() => {
+-            const paths = importSvgPathElement(importText);
+-            dispatch({ type: "set-document", label: "Import SVG path", document: { ...state.document, paths } });
+-          }}
++          onClick={() => svgImportInputRef.current?.click()}
+         >
++          <FolderOpen size={16} />
+           Import
+         </button>
++        <button type="button" onClick={() => importSvgSource(importText, state.document, dispatch, "Import SVG path")}>
++          Import text
++        </button>
+         <button type="button" onClick={() => navigator.clipboard.writeText(activePath ? exportPathElement(activePath) : "")}>
+           <Copy size={16} />
+           Copy path
+@@ -303,6 +338,47 @@ const addShapePath = (document: BezziatorDocument, shape: PrimitiveShape): Bezzi
+   paths: [...document.paths, createPrimitivePath(shape)]
+ });
+ 
++const isSvgFile = (file: File): boolean =>
++  file.type === "image/svg+xml" || file.name.toLowerCase().endsWith(".svg");
++
++const openSvgFile = (file: File, dispatch: Dispatch<EditorAction>): void => {
++  file
++    .text()
++    .then((source) => {
++      const paths = importSvgPathElement(source);
++      if (paths.length === 0) {
++        dispatch({ type: "status", status: `No SVG path data found in ${file.name}` });
++        return;
++      }
++      dispatch({
++        type: "restore-working-document",
++        document: pathsToDocument(paths),
++        history: createHistory(),
++        status: `Opened ${file.name}`
++      });
++    })
++    .catch((error: unknown) => {
++      dispatch({
++        type: "status",
++        status: error instanceof Error ? error.message : `Could not open ${file.name}`
++      });
++    });
++};
++
++const importSvgSource = (
++  source: string,
++  document: BezziatorDocument,
++  dispatch: Dispatch<EditorAction>,
++  label: string
++): void => {
++  const paths = importSvgPathElement(source);
++  if (paths.length === 0) {
++    dispatch({ type: "status", status: "No SVG path data found" });
++    return;
++  }
++  dispatch({ type: "set-document", label, document: { ...document, paths } });
++};
++
+ const alignmentLabels: Record<AlignmentOperation, string> = {
+   "align-x": "Align X",
+   "align-y": "Align Y",
+diff --git a/src/core/geometry.test.ts b/src/core/geometry.test.ts
+index 90a9f42..9f1420b 100644
+--- a/src/core/geometry.test.ts
++++ b/src/core/geometry.test.ts
+@@ -1,7 +1,7 @@
+ import { describe, expect, it } from "vitest";
+ import { falloffWeight } from "./proportional";
+ import { cubicForSegment, selectedSubdivisionSegments, splitCubic, subdivideSegment, subdivideSelection } from "./subdivision";
+-import { exportPathData, exportSvgDocument, importSvgPathData } from "./svg";
++import { exportPathData, exportSvgDocument, importSvgPathData, importSvgPathElement } from "./svg";
+ import { makeTestDocument } from "./testUtils";
+ import { vecAlmostEqual } from "./vec";
+ 
+@@ -86,6 +86,19 @@ describe("geometry and serialization", () => {
+     expect(exportPathData(path!)).toContain("Z");
+   });
+ 
++  it("imports every path from a full SVG document", () => {
++    const paths = importSvgPathElement(`
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
++        <path fill="none" d="M 0 0 L 10 0" />
++        <path d='M 20 20 C 30 20 30 40 40 40' />
++      </svg>
++    `);
++
++    expect(paths).toHaveLength(2);
++    expect(exportPathData(paths[0]!)).toBe("M 0 0 L 10 0");
++    expect(exportPathData(paths[1]!)).toContain("C");
++  });
++
+   it("exports only path geometry and excludes reference images", () => {
+     const document = makeTestDocument();
+     const output = exportSvgDocument(document);
+diff --git a/src/core/selection.test.ts b/src/core/selection.test.ts
+index 0b62fec..9cf986d 100644
+--- a/src/core/selection.test.ts
++++ b/src/core/selection.test.ts
+@@ -1,5 +1,14 @@
+ import { describe, expect, it } from "vitest";
+-import { boxSelect, connectedSelectionRefs, emptySelection, selectedControlPoints, selectOnly, toggleSelection } from "./selection";
++import {
++  boxSelect,
++  connectedSelectionRefs,
++  emptySelection,
++  selectedControlPoints,
++  selectOnly,
++  selectShortestAnchorPath,
++  toggleSelection
++} from "./selection";
++import { createNode, createPath } from "./document";
+ import { refKey } from "./refs";
+ import { editableControlPoints, hitTestControls } from "./hitTest";
+ import { everyNthSelection, patternedSelection, reversePathDirection } from "./patterns";
+@@ -73,6 +82,41 @@ describe("selection", () => {
+     expect(connectedSelectionRefs(document, path)).toEqual([path]);
+   });
+ 
++  it("selects the inclusive anchor range between the active node and a ctrl-clicked node", () => {
++    const document = makeTestDocument();
++    const active = { kind: "anchor", pathId: "path", nodeId: "a" } as const;
++    const target = { kind: "anchor", pathId: "path", nodeId: "c" } as const;
++    const selection = selectShortestAnchorPath(document, selectOnly(active), target);
++
++    expect([...selection.selected]).toEqual(["anchor:path:a", "anchor:path:b", "anchor:path:c"]);
++    expect(selection.active).toEqual(target);
++  });
++
++  it("uses the shortest direction on closed paths", () => {
++    const document = closedFiveNodeDocument();
++    const active = { kind: "anchor", pathId: "closed", nodeId: "n0" } as const;
++    const target = { kind: "anchor", pathId: "closed", nodeId: "n4" } as const;
++    const selection = selectShortestAnchorPath(document, selectOnly(active), target);
++
++    expect(selection.selected).toEqual(new Set(["anchor:closed:n0", "anchor:closed:n4"]));
++    expect(selection.active).toEqual(target);
++  });
++
++  it("chains shortest anchor selection from the most recent ctrl-clicked node", () => {
++    const document = closedFiveNodeDocument();
++    const first = { kind: "anchor", pathId: "closed", nodeId: "n0" } as const;
++    const second = { kind: "anchor", pathId: "closed", nodeId: "n4" } as const;
++    const third = { kind: "anchor", pathId: "closed", nodeId: "n2" } as const;
++    const initial = selectShortestAnchorPath(document, emptySelection(), first);
++    const next = selectShortestAnchorPath(document, initial, second);
++    const chained = selectShortestAnchorPath(document, next, third);
++
++    expect(chained.selected).toEqual(
++      new Set(["anchor:closed:n0", "anchor:closed:n4", "anchor:closed:n2", "anchor:closed:n3"])
++    );
++    expect(chained.active).toEqual(third);
++  });
++
+   it("box selects handles", () => {
+     const document = makeTestDocument();
+     const refs = boxSelect(editableControlPoints(document), vec(20, -10), vec(40, 10));
+@@ -181,3 +225,17 @@ describe("selection", () => {
+     ]);
+   });
+ });
++
++const closedFiveNodeDocument = () => {
++  const nodes = [0, 1, 2, 3, 4].map((index) => {
++    const node = createNode(vec(index * 10, 0));
++    node.id = `n${index}`;
++    return node;
++  });
++  const path = createPath(nodes, true);
++  path.id = "closed";
++  return {
++    ...makeTestDocument(),
++    paths: [path]
++  };
++};
+diff --git a/src/core/selection.ts b/src/core/selection.ts
+index a4644ef..588c1da 100644
+--- a/src/core/selection.ts
++++ b/src/core/selection.ts
+@@ -38,6 +38,74 @@ export const connectedSelectionRefs = (
+   return [ref];
+ };
+ 
++export const selectShortestAnchorPath = (
++  document: BezziatorDocument,
++  selection: SelectionState,
++  target: Extract<ControlElementRef, { kind: "anchor" }>
++): SelectionState => {
++  const path = findPath(document, target.pathId);
++  const targetIndex = path ? nodeIndex(path, target.nodeId) : -1;
++  const active = selection.active;
++  const selected = new Set(selection.selected);
++  if (!path || targetIndex === -1) {
++    selected.add(refKey(target));
++    return { selected, active: target };
++  }
++  if (
++    !active ||
++    active.kind !== "anchor" ||
++    active.pathId !== target.pathId ||
++    !selection.selected.has(refKey(active))
++  ) {
++    selected.add(refKey(target));
++    return { selected, active: target };
++  }
++  const activeIndex = nodeIndex(path, active.nodeId);
++  if (activeIndex === -1) {
++    selected.add(refKey(target));
++    return { selected, active: target };
++  }
++  anchorPathIndices(path, activeIndex, targetIndex).forEach((index) => {
++    const node = path.nodes[index];
++    if (node) {
++      selected.add(refKey({ kind: "anchor", pathId: path.id, nodeId: node.id }));
++    }
++  });
++  return { selected, active: target };
++};
++
++const anchorPathIndices = (path: EditablePath, startIndex: number, endIndex: number): number[] => {
++  if (startIndex === endIndex) {
++    return [startIndex];
++  }
++  if (!path.closed) {
++    const start = Math.min(startIndex, endIndex);
++    const end = Math.max(startIndex, endIndex);
++    return range(start, end);
++  }
++  const forward = circularRange(path.nodes.length, startIndex, endIndex, 1);
++  const backward = circularRange(path.nodes.length, startIndex, endIndex, -1);
++  return forward.length <= backward.length ? forward : backward;
++};
++
++const range = (start: number, end: number): number[] => {
++  const indices: number[] = [];
++  for (let index = start; index <= end; index += 1) {
++    indices.push(index);
++  }
++  return indices;
++};
++
++const circularRange = (count: number, start: number, end: number, step: 1 | -1): number[] => {
++  const indices = [start];
++  let index = start;
++  while (index !== end) {
++    index = (index + step + count) % count;
++    indices.push(index);
++  }
++  return indices;
++};
++
+ export const toggleSelection = (selection: SelectionState, ref: ControlElementRef): SelectionState => {
+   const selected = new Set(selection.selected);
+   const key = refKey(ref);
+diff --git a/src/core/svg.ts b/src/core/svg.ts
+index 4f8e1ae..f69ceb0 100644
+--- a/src/core/svg.ts
++++ b/src/core/svg.ts
+@@ -149,8 +149,11 @@ export const importSvgPathData = (pathData: string): EditablePath[] => {
+ };
+ 
+ export const importSvgPathElement = (source: string): EditablePath[] => {
+-  const match = source.match(/\sd=(["'])(.*?)\1/i);
+-  return importSvgPathData(match?.[2] ?? source);
++  const matches = [...source.matchAll(/<path\b[^>]*\sd=(["'])(.*?)\1[^>]*>/gi)];
++  if (matches.length > 0) {
++    return matches.flatMap((match) => importSvgPathData(match[2] ?? ""));
++  }
++  return importSvgPathData(source);
+ };
+ 
+ export const pathsToDocument = (paths: EditablePath[]): BezziatorDocument => ({
+diff --git a/src/styles.css b/src/styles.css
+index cf16dd3..4de13a5 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -70,6 +70,10 @@ button:disabled:hover {
+   display: none;
+ }
+ 
++.bz-hidden-file-input {
++  display: none;
++}
++
+ .bz-active-button {
+   border-color: #6ea8fe;
+   color: #f2f5fa;

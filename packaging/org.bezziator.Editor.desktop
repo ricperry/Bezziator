@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Bezziator
+Comment=Edit SVG paths and Bézier nodes
+Exec=bezziator-app %f
+Icon=org.bezziator.Editor
+Terminal=false
+Categories=Graphics;VectorGraphics;
+MimeType=image/svg+xml;
+Keywords=SVG;Bezier;path;node;curve;
+StartupNotify=true
+StartupWMClass=org.bezziator.Editor

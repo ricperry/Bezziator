@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+APPDIR=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
+export APPDIR
+export PATH="$APPDIR/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas"
+# Loader definitions use a private temporary directory, never personal configuration.
+bezziator_loaders=$(mktemp -d "${TMPDIR:-/tmp}/bezziator-loaders.XXXXXXXX")
+trap 'rm -rf -- "$bezziator_loaders"' EXIT HUP INT TERM
+mkdir -p "$bezziator_loaders/glycin-loaders/2+/conf.d"
+for bezziator_config in "$APPDIR"/usr/share/glycin-loaders/2+/conf.d/*.conf; do
+    sed "s|Exec=/usr/|Exec=$APPDIR/usr/|g" "$bezziator_config" > "$bezziator_loaders/glycin-loaders/2+/conf.d/$(basename "$bezziator_config")"
+done
+export XDG_DATA_DIRS="$bezziator_loaders:$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+"$APPDIR/usr/bin/bezziator-app" "$@"

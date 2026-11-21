@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:extra="urn:bezziator:fixture:opaque" width="640" height="480" viewBox="0 0 320 240">
+  <metadata><extra:keep>Original R3D fixture; opaque payload retained.</extra:keep></metadata>
+  <g transform="translate(20 20) scale(1.1 .9)">
+    <path id="quadratic-chain" fill="none" stroke="#b02030" stroke-width="3" d="m0 70 q30 -60 60 0 30 60 60 0 t60 0 s20 -30 40 0 L250 70 A10 20 0 0 1 270 90"/>
+    <path id="compound-hole" fill="#2075b0" fill-rule="evenodd" d="M30 130Q110 90 190 130L190 200L30 200Z M70 145Q110 130 150 145L150 180L70 180Z"/>
+  </g>
+  <path id="untouched-cubic" fill="none" stroke="#20a060" d="M20 20 C60 5 90 35 130 20"/>
+  <extra:keep key="unchanged">Source content, not a geometry target.</extra:keep>
+</svg>
