@@ -42,7 +42,7 @@ def fresh(path):
     if path.exists():
         path.rename(path.with_name(path.name + '-previous-' + str(time.time_ns())))
 
-def sdk_build():
+def sdk_build(jobs):
     sdk = WORK / 'sdk'
     if not (sdk / 'metadata').exists():
         run('flatpak', 'build-init', sdk, APP_ID, 'org.gnome.Sdk', 'org.gnome.Platform', BRANCH)
@@ -52,6 +52,7 @@ def sdk_build():
     run('flatpak', 'build', '--unshare=network', f'--filesystem={ROOT}',
         f'--filesystem={toolchain.parent}:ro', f'--filesystem={cache}:ro',
         f'--env=PATH={toolchain}:/usr/bin', f'--env=CARGO_HOME={cache}',
+        f'--env=CARGO_BUILD_JOBS={jobs}',
         f'--env=CARGO_TARGET_DIR={ROOT / "target"}', sdk,
         toolchain / 'cargo', 'build', '--manifest-path', ROOT / 'Cargo.toml',
         '--release', '--locked', '--offline', '-p', 'bezziator-app')
@@ -103,7 +104,7 @@ def flatpak():
     temporary.replace(bundle)
     return bundle
 
-def appimage(sdk, tool, runtime):
+def appimage(sdk, tool, runtime, jobs):
     sdk_files = Path(output('flatpak', 'info', '--show-location', 'org.gnome.Sdk//' + BRANCH)) / 'files'
     appdir = WORK / 'Bezziator.AppDir'
     fresh(appdir)
@@ -125,6 +126,10 @@ def appimage(sdk, tool, runtime):
     data = WORK / 'gtk-data.tar'
     run('flatpak', 'build', f'--filesystem={WORK}', sdk, 'tar', '-chf', data, '-C', '/usr/share', 'glib-2.0/schemas', 'icons/Adwaita', 'icons/hicolor', 'mime', 'licenses')
     run('tar', '-xf', data, '-C', appdir / 'usr/share')
+    # Match the bundled Fontconfig parser, while retaining installed font files.
+    # Newer host conf.d syntax can be incompatible with the SDK's library.
+    shutil.copytree(sdk_files / 'etc/fonts', appdir / 'usr/etc/fonts', symlinks=False,
+                    ignore=shutil.ignore_patterns('*flatpak*.conf'))
     for name in ['glycin-image-rs', 'glycin-svg']:
         copy(sdk_files / 'share/glycin-loaders/2+/conf.d' / (name + '.conf'), appdir / 'usr/share/glycin-loaders/2+/conf.d' / (name + '.conf'))
     copy(ROOT / 'packaging' / (APP_ID + '.desktop'), appdir / (APP_ID + '.desktop'))
@@ -140,7 +145,9 @@ def appimage(sdk, tool, runtime):
     if not runtime.exists():urllib.request.urlretrieve(RUNTIME_URL,runtime)
     if digest(runtime)!=RUNTIME_SHA256 or runtime.read_bytes()[:4]!=b'\x7fELF':raise SystemExit('AppImage runtime checksum/header mismatch')
     temporary = DIST / ('.appimage-' + str(time.time_ns()) + '.AppImage')
-    run(tool, '--no-appstream', '--runtime-file', runtime, appdir, temporary, env=dict(os.environ, ARCH='x86_64', APPIMAGE_EXTRACT_AND_RUN='1'))
+    run(tool, '--no-appstream', '--runtime-file', runtime,
+        '--mksquashfs-opt=-processors', f'--mksquashfs-opt={jobs}',
+        appdir, temporary, env=dict(os.environ, ARCH='x86_64', APPIMAGE_EXTRACT_AND_RUN='1'))
     bundle = DIST / f'Bezziator-{VERSION}-x86_64.AppImage'
     temporary.replace(bundle)
     return bundle
@@ -149,11 +156,13 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--appimagetool',type=Path,default=WORK/'appimagetool-x86_64.AppImage')
     parser.add_argument('--runtime-file',type=Path,default=WORK/'runtime-x86_64-20251108')
+    parser.add_argument('--jobs',type=int,choices=(1,2,3,4),default=2,
+                        help='bounded Cargo and AppImage compression jobs (default: 2)')
     args=parser.parse_args()
     if output('uname','-m')!='x86_64':raise SystemExit('x86_64 packaging only')
     WORK.mkdir(parents=True,exist_ok=True);DIST.mkdir(exist_ok=True)
-    sdk=sdk_build()
-    artifacts=[flatpak(),appimage(sdk,args.appimagetool,args.runtime_file)]
+    sdk=sdk_build(args.jobs)
+    artifacts=[flatpak(),appimage(sdk,args.appimagetool,args.runtime_file,args.jobs)]
     sources={str(p.relative_to(ROOT)):digest(p) for base in ['crates','packaging','assets','shared/creatiator'] for p in sorted((ROOT/base).rglob('*')) if p.is_file()}
     sources.update({p:digest(ROOT/p) for p in ['Cargo.toml','Cargo.lock','LICENSE','docs/USING_BEZZIATOR.md']})
     symbols='\n'.join(output('objdump','-T',p) for p in (WORK/'Bezziator.AppDir').rglob('*') if p.is_file() and p.open('rb').read(4)==b'\x7fELF')

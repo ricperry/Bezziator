@@ -387,6 +387,60 @@ fn validate_gradients(parsed: &roxmltree::Document<'_>) -> Result<()> {
     Ok(())
 }
 impl SvgDocument {
+    /// Explicit path-only import candidate. Original source is never changed.
+    /// Remove only complete unsupported subtrees, then apply the full existing
+    /// import grammar/dependency checks; unsupported ancestor attributes still fail.
+    pub fn path_import_subset(&self) -> Result<(Self, Vec<String>)> {
+        let parsed = roxmltree::Document::parse(self.source()).map_err(error)?;
+        let mut omitted = Vec::new();
+        let mut ranges = Vec::new();
+        for n in parsed.descendants().filter(Node::is_element) {
+            if n.has_tag_name((SVG_NS, "style")) || n.has_tag_name((SVG_NS, "link")) {
+                return Err(error("stylesheets can affect retained paths; use Open"));
+            }
+            if ranges
+                .iter()
+                .any(|r: &Range<usize>| r.contains(&n.range().start))
+            {
+                continue;
+            }
+            if n.tag_name().namespace() != Some(SVG_NS)
+                || !matches!(
+                    n.tag_name().name(),
+                    "svg"
+                        | "g"
+                        | "defs"
+                        | "path"
+                        | "linearGradient"
+                        | "radialGradient"
+                        | "stop"
+                        | "title"
+                        | "desc"
+                )
+                || n.tag_name().name() == "svg" && n != parsed.root_element()
+            {
+                omitted.push(format!(
+                    "{}{}",
+                    n.tag_name().name(),
+                    attr(n, "id")
+                        .map(|id| format!(" #{id}"))
+                        .unwrap_or_default()
+                ));
+                ranges.push(n.range());
+            }
+        }
+        if omitted.is_empty() {
+            return Err(error("no independent unsupported subtrees to omit"));
+        }
+        let candidate = self.patch(ranges.into_iter().map(|r| (r, String::new())).collect())?;
+        let parsed = roxmltree::Document::parse(candidate.source()).map_err(error)?;
+        validate_tree(&parsed)?;
+        validate_gradients(&parsed)?;
+        if candidate.objects().is_empty() {
+            return Err(error("no paths remain in the subset"));
+        }
+        Ok((candidate, omitted))
+    }
     pub fn import_placement(&self, incoming: &SvgDocument) -> Result<Affine<Viewport, Document>> {
         let parsed = roxmltree::Document::parse(incoming.source()).map_err(error)?;
         let (w, h) = dimensions(parsed.root_element())?;

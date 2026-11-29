@@ -137,6 +137,8 @@ Every operation has target rules, identity/remapping, style/reference policy, un
 
 Quadratic-to-cubic conversion is mathematically exact but still changes representation. Arc-to-cubic is approximate and requires an explicit conversion command and document-space tolerance, transformed-space error checking, bounded subdivision, and failure when the budget cannot meet the bound. Merely opening or saving a file never converts arcs.
 
+Ordinary node transforms on mixed paths preserve native Arc and Quadratic segments without conversion. Independent line/cubic anchors and actual cubic controls are editable. A target expansion reaching either endpoint of a native Arc/Quadratic rejects atomically; controls and parameters of those retained segments are fixed. A cubic control on the other side of such a shared endpoint can move independently when the side exists. The post-constraint invariant compares aligned validated topology and exact native definitions/endpoints in one linear pass before the source patch is published. Whole-object affine edits remain deliberate whole-artwork transforms. Native arc/quadratic endpoint authoring is outside this bounded route.
+
 Approximation tolerances are measured against source geometry in a documented coordinate space, not “looks smooth” or fixed samples per curve. Record tolerance, achieved/tested bound and resource cap. Do not label sampled self-intersection cleanup an exact boolean. Tests must cover scale extremes, cusps, coincident points, loops, holes and transformed groups.
 
 ## R0 selected editing rules

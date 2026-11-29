@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Native GTK adapter; Session owns all source geometry, drawing and history.
+mod accessibility;
 mod compatibility;
 mod file_io;
 mod files;
+mod frame_timing;
 mod pointer_capture;
 mod quadratics;
 mod reference;
@@ -130,11 +132,13 @@ struct Press {
     reshape: Option<(Ref, f64)>,
 }
 struct Model {
+    frame_timing: Option<frame_timing::Probe>,
     session: Session,
     tool: Tool,
     view: view::Viewport,
     frame_return: Option<(bezziator_session::Revision, view::Viewport)>,
     modal: Option<Modal>,
+    pending_move: Option<(gdk::ModifierType, u64)>,
     pointer: (f64, f64),
     pointer_motion: pointer_capture::Motion,
     pointer_epoch: u64,
@@ -159,6 +163,7 @@ struct Model {
     delete_tolerance: f64,
     subdivision_count: usize,
     simplify_tolerance: f64,
+    arc_tolerance: f64,
     offset_distance: f64,
     offset_tolerance: f64,
     offset_cleanup: bool,
@@ -169,6 +174,7 @@ struct Model {
     pattern_start: usize,
     falloff: u32,
     cache: Option<view::Raster>,
+    preview_jobs: view::Scheduler,
     render_generation: u64,
     preview_attempt: Option<view::PreviewAttempt>,
     compatibility_busy: bool,
@@ -198,6 +204,8 @@ struct Ui {
     title: gtk::Label,
     zoom: gtk::Label,
     summary: gtk::Label,
+    active_id: gtk::Entry,
+    last_announcement: RefCell<String>,
     mode: gtk::Label,
     values: [gtk::Entry; 3],
     influence: Vec<gtk::Widget>,
@@ -226,9 +234,13 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("simplify", "Simplify Selected Subpaths", ""),
     ("apply-refinement", "Apply Preview", "Enter"),
     ("convert-quadratics", "Convert quadratics to cubics…", ""),
+    ("convert-arcs", "Convert arcs to cubics (approximate)…", ""),
     ("quadratic-receipt", "Last quadratic conversion…", ""),
     ("compatibility", "Document Compatibility…", ""),
     ("select", "Select tool", ""),
+    ("next-element", "Select Next Path / Node", "Page Down"),
+    ("previous-element", "Select Previous Path / Node", "Page Up"),
+    ("read-selection", "Read Active Selection", "F4"),
     ("duplicate", "Duplicate then Move", "Shift+D"),
     ("extrude", "Extrude Selection then Move", "E"),
     ("extrude-endpoints", "Extrude Open Endpoints then Move", ""),
@@ -420,12 +432,15 @@ fn heading(box_: &gtk::Box, text: &str) {
     box_.append(&l);
 }
 fn new_model(document: SvgDocument, evidence: Option<PathBuf>) -> Model {
+    let status = compatibility::document_summary(&document);
     Model {
+        frame_timing: frame_timing::Probe::from_environment(),
         session: Session::new(document),
         tool: Tool::Select,
         view: view::Viewport::default(),
         frame_return: None,
         modal: None,
+        pending_move: None,
         pointer: (0., 0.),
         pointer_motion: pointer_capture::Motion::default(),
         pointer_epoch: 0,
@@ -439,7 +454,7 @@ fn new_model(document: SvgDocument, evidence: Option<PathBuf>) -> Model {
         drawing_method: DrawingMethod::Pen,
         primitive_size: 0.,
         drawing_command_ui: false,
-        status: "Select paths, Tab edits selected paths; choose Curve / Pen to draw.".into(),
+        status,
         pivot: 0,
         cursor: Point::new(0., 0.).unwrap(),
         snap: false,
@@ -450,6 +465,7 @@ fn new_model(document: SvgDocument, evidence: Option<PathBuf>) -> Model {
         delete_tolerance: 0.,
         subdivision_count: 1,
         simplify_tolerance: 1.,
+        arc_tolerance: 0.1,
         offset_distance: 0.,
         offset_tolerance: 0.25,
         offset_cleanup: false,
@@ -460,6 +476,7 @@ fn new_model(document: SvgDocument, evidence: Option<PathBuf>) -> Model {
         pattern_start: 1,
         falloff: 0,
         cache: None,
+        preview_jobs: view::Scheduler::default(),
         render_generation: 0,
         preview_attempt: None,
         compatibility_busy: false,
@@ -497,15 +514,25 @@ fn build(
     canvas.update_property(&[
         gtk::accessible::Property::Label("Path editing canvas"),
         gtk::accessible::Property::Description(
-            "Tab toggles Object and Edit. G R S transform; Escape cancels; F3 searches commands.",
+            "Page Down selects next path or node; Page Up previous. Tab switches Object and Edit. G then numbers moves; Tab switches numeric X and Y; Enter confirms; Escape cancels. F4 reads selection. F6 switches canvas and settings; F3 searches commands.",
         ),
     ]);
     let inspector: gtk::Box = b.object("inspector").unwrap();
     let summary = gtk::Label::new(Some("No selection"));
     summary.set_wrap(true);
+    summary.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    summary.set_max_width_chars(28);
+    summary.set_selectable(true);
     summary.set_xalign(0.);
     heading(&inspector, "Selection");
     inspector.append(&summary);
+    let active_id = gtk::Entry::builder()
+        .editable(false)
+        .width_chars(1)
+        .hexpand(true)
+        .build();
+    active_id.update_property(&[gtk::accessible::Property::Label("Active path XML ID"), gtk::accessible::Property::Description("Complete source ID. Select and copy with native text keys; scroll horizontally to read.")]);
+    inspector.append(&active_id);
     inspector.append(&button("Search commands…", "search"));
     let selection_tools = gtk::MenuButton::new();
     selection_tools.set_label("Selection tools…");
@@ -806,11 +833,20 @@ fn build(
     inspector.append(&reshape);
     let imported = gtk::Expander::new(Some("Imported paths"));
     let advanced = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let arc_tolerance = gtk::SpinButton::with_range(0.000001, 10000., 0.01);
+    arc_tolerance.set_digits(6);
+    arc_tolerance.set_value(0.1);
+    arc_tolerance.update_property(&[gtk::accessible::Property::Label(
+        "Optional arc approximation tolerance in document units",
+    )]);
+    advanced.append(&gtk::Label::new(Some("Arc approximation tolerance (u)")));
+    advanced.append(&arc_tolerance);
     for (label, action) in [
         ("Adopt Inkscape state…", "adopt-host"),
         ("Convert imported modes to Free…", "recover-free"),
         ("Normalize imported pairs…", "recover-normalize"),
         ("Convert quadratics to cubics…", "convert-quadratics"),
+        ("Convert arcs to cubics (approximate)…", "convert-arcs"),
         ("Last quadratic conversion…", "quadratic-receipt"),
     ] {
         advanced.append(&button(label, action));
@@ -903,6 +939,8 @@ fn build(
         title: b.object("document_title").unwrap(),
         zoom: b.object("zoom").unwrap(),
         summary,
+        active_id,
+        last_announcement: RefCell::new(String::new()),
         mode,
         values,
         influence: vec![
@@ -981,6 +1019,12 @@ fn build(
             });
         }};
     }
+    bind_setting!(
+        arc_tolerance,
+        connect_value_changed,
+        arc_tolerance,
+        |w: &gtk::SpinButton| w.value()
+    );
     for (spin, kind) in [
         (&subdivision_count, RefinementKind::Subdivide),
         (&simplify_tolerance, RefinementKind::Simplify),
@@ -1134,8 +1178,28 @@ fn build(
     canvas.set_draw_func(move |area, cr, w, h| {
         if let Some(ui) = weak.upgrade() {
             let mut s = ui.state.borrow_mut();
-            if let Err(e) = view::draw(&mut s, cr, w, h) {
+            let draw_started = std::time::Instant::now();
+            let materialized = flush_pending_move(&mut s);
+            if materialized {
+                diagnostics(&s);
+            }
+            let summary = materialized.then(|| selection_summary(&s));
+            let drawn = view::draw_async(&mut s, cr, w, h);
+            let success = drawn.is_ok();
+            if let Err(e) = drawn {
                 s.status = e.to_string();
+            }
+            let revision = s.session.revision().0;
+            let generation = s.render_generation;
+            let appearance_pending = s.preview_jobs.pending;
+            if let Some(probe) = &mut s.frame_timing {
+                probe.frame(
+                    draw_started,
+                    success,
+                    revision,
+                    generation,
+                    appearance_pending,
+                );
             }
             if s.pointer_motion.phase == pointer_capture::Phase::Locked {
                 let p = s.pointer_motion.wrapped();
@@ -1155,6 +1219,9 @@ fn build(
             let pointer_tooltip = pointer_capture::tooltip(&s);
             let generation = s.generation;
             drop(s);
+            if let Some(summary) = summary {
+                ui.summary.set_text(&summary);
+            }
             if ui.zoom.text() != zoom || ui.status.text() != status {
                 let weak = Rc::downgrade(&ui);
                 glib::idle_add_local_once(move || {
@@ -1171,6 +1238,7 @@ fn build(
             let _ = area;
         }
     });
+    view::install_poll(&ui);
     let keys = gtk::EventControllerKey::new();
     let weak = Rc::downgrade(&ui);
     keys.connect_key_pressed(move |_, key, _, mods| {
@@ -1502,6 +1570,16 @@ fn refresh(ui: &Rc<Ui>) {
     } else {
         selection_summary(&s)
     };
+    let active_id = s
+        .session
+        .selection()
+        .active
+        .and_then(|r| s.session.document().object(r.object()).ok())
+        .and_then(|o| o.xml_id.as_deref())
+        .unwrap_or("")
+        .to_string();
+    let feedback = selection_feedback(&s);
+    let announce = !s.session.operation_active() && s.modal.is_none();
     let influence = !s.reference_adjust && s.session.has_proportional_seeds().unwrap_or(false);
     let settings = (s.pivot, s.proportional, s.connected, s.offset_distance);
     let available = COMMANDS
@@ -1541,6 +1619,17 @@ fn refresh(ui: &Rc<Ui>) {
         "Object Mode"
     });
     ui.summary.set_text(&summary);
+    if ui.active_id.text().as_str() != active_id {
+        ui.active_id.set_text(&active_id);
+        ui.active_id.set_position(0);
+    }
+    ui.active_id.set_visible(!active_id.is_empty());
+    if announce && *ui.last_announcement.borrow() != feedback {
+        *ui.last_announcement.borrow_mut() = feedback.clone();
+        if ui.canvas.has_focus() {
+            accessibility::announce(&ui.canvas, &feedback);
+        }
+    }
     if let Some(window) = ui.window.upgrade() {
         for (id, reason) in available {
             if let Some(action) = window
@@ -1558,24 +1647,118 @@ fn refresh(ui: &Rc<Ui>) {
     ui.responsive.state(layout.0, layout.1);
     ui.canvas.queue_draw();
 }
+fn coordinate(value: f64) -> String {
+    let text = format!("{value:.6}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".into()
+    } else {
+        text.into()
+    }
+}
+fn selection_feedback(s: &Model) -> String {
+    let summary = selection_summary(s);
+    let selection = if s.session.selection().selected.len() == 1 {
+        summary
+            .split_once("Active: ")
+            .map(|(_, active)| active)
+            .unwrap_or(&summary)
+    } else {
+        &summary
+    };
+    let status = pointer_capture::status(s);
+    let status = if status == "Selection changed" || status == "Active selection" {
+        ""
+    } else {
+        &status
+    };
+    format!(
+        "{} mode. {}. {}",
+        if s.session.edit_mode() {
+            "Edit"
+        } else {
+            "Object"
+        },
+        selection,
+        status
+    )
+}
 fn selection_summary(s: &Model) -> String {
     let selected = &s.session.selection().selected;
     let count = |test: fn(&Ref) -> bool| selected.iter().filter(|r| test(r)).count();
-    let active = match s.session.selection().active {
-        Some(Ref::Object(id)) => s
-            .session
-            .document()
-            .object(id)
-            .ok()
-            .and_then(|o| o.xml_id.clone())
-            .unwrap_or("Path".into()),
-        Some(Ref::Anchor(..)) => "Anchor".into(),
-        Some(Ref::Handle(_, _, Side::Incoming)) => "Incoming handle".into(),
-        Some(Ref::Handle(_, _, Side::Outgoing)) => "Outgoing handle".into(),
-        Some(Ref::Segment(..)) => "Segment".into(),
-        Some(Ref::Subpath(..)) => "Subpath".into(),
-        None => "None".into(),
-    };
+    let active = s
+        .session
+        .selection()
+        .active
+        .map(|r| {
+            let Ok(o) = s.session.document().object(r.object()) else {
+                return "None".into();
+            };
+            let ordinal = s
+                .session
+                .document()
+                .objects()
+                .iter()
+                .position(|v| v.id == o.id)
+                .unwrap_or(0)
+                + 1;
+            let path_name = format!("Path {ordinal}");
+            let Some(path) = &o.path else {
+                return path_name;
+            };
+            let target = match r {
+                Ref::Anchor(_, id) => path.anchor(id).map(|a| ("Node", id, a.point)),
+                Ref::Handle(_, id, side) => {
+                    bezziator_core::handles::handle(path, id, side).map(|p| {
+                        (
+                            if side == Side::Incoming {
+                                "Incoming handle"
+                            } else {
+                                "Outgoing handle"
+                            },
+                            id,
+                            p,
+                        )
+                    })
+                }
+                _ => None,
+            };
+            if let Some((kind, id, point)) = target {
+                let node = path
+                    .subpaths
+                    .iter()
+                    .flat_map(|sub| &sub.anchors)
+                    .position(|a| a.id == id)
+                    .unwrap_or(0)
+                    + 1;
+                let arc_notice = if matches!(r, Ref::Anchor(..))
+                    && path.subpaths.iter().flat_map(|s| &s.segments).any(|s| {
+                        matches!(s.kind, SegmentKind::Arc { .. }) && (s.start == id || s.end == id)
+                    }) {
+                    " · Native arc endpoint (position fixed)"
+                } else {
+                    ""
+                };
+                match o.local_to_document.point(point) {
+                    Ok(p) => format!(
+                        "{path_name} · {kind} {node} · X {} · Y {} document units{arc_notice}",
+                        coordinate(p.x),
+                        coordinate(p.y)
+                    ),
+                    Err(_) => format!("{path_name} · {kind} {node} · coordinates unresolved"),
+                }
+            } else {
+                format!(
+                    "{path_name} · {}",
+                    match r {
+                        Ref::Segment(..) => "Segment",
+                        Ref::Subpath(..) => "Subpath",
+                        _ => "Object",
+                    }
+                )
+            }
+        })
+        .unwrap_or_else(|| "None".into());
     let mut modes = BTreeSet::new();
     for r in selected {
         let Ok(o) = s.session.document().object(r.object()) else {
@@ -1624,7 +1807,7 @@ fn diagnostics(s: &Model) {
     let result = (|| -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join("document.svg"), s.session.document().source())?;
-        let state = serde_json::json!({"edit_settings":{"pivot":s.pivot,"cursor":{"x":s.cursor.x,"y":s.cursor.y},"proportional":s.proportional,"connected":s.connected,"radius":s.radius},"reference":reference::diagnostic(s),"pointer_capture":s.pointer_motion.diagnostic(),"visibility":{"manual":format!("{:?}",s.session.hidden_refs()),"focus":format!("{:?}",s.session.focus_refs()),"excluded":s.session.visibility_exclusions().len()},"frame_return":s.frame_return.as_ref().map(|(_,v)|serde_json::json!({"zoom":v.zoom,"pan":v.pan,"autofit":v.autofit})),"mode":if s.session.edit_mode(){"Edit"}else{"Object"},"tool":format!("{:?}",s.tool),"selected":format!("{:?}",s.session.selection().selected),"active":format!("{:?}",s.session.selection().active),"scope":format!("{:?}",s.session.selection().edit_scope),"operation":format!("{:?}",s.modal),"construction_move":s.session.construction_move_active(),"utility":s.session.utility_feedback().map(|u|serde_json::json!({"kind":format!("{:?}",u.settings.kind),"axis":format!("{:?}",u.settings.axis),"reference":format!("{:?}",u.settings.reference),"strength":u.settings.strength,"items":u.items,"moved":u.moved})),"refinement":s.session.refinement_feedback().map(|f|serde_json::json!({"kind":format!("{:?}",f.kind),"count":f.count,"tolerance":f.tolerance,"changed_nodes":f.changed_nodes,"sampled_deviation":f.sampled_deviation,"valid":f.valid,"offset":f.offset,"cleanup":f.cleanup,"removed_loops":f.removed_loops,"bevels":f.bevels})),"drawing_points":s.session.drawing_points(),"drawing":s.session.drawing_feedback().map(|d|serde_json::json!({"method":format!("{:?}",d.method),"phase":format!("{:?}",d.phase),"points":d.points,"confirmed_steps":d.confirmed_steps,"redo_steps":d.redo_steps,"hover":d.hover,"continuation":format!("{:?}",d.continuation)})),"readout":s.status,"gtk_prefer_dark":gtk::Settings::default().map(|s|s.is_gtk_application_prefer_dark_theme()),"gtk_theme_name":gtk::Settings::default().and_then(|s|s.gtk_theme_name()).map(|s|s.to_string()),"history":s.session.history_len(),"revision":s.session.revision().0,"dirty":s.session.is_dirty()||s.files.uncertain,"document_dirty":s.session.is_dirty(),"preview_generation":s.generation,"viewport":{"zoom":s.view.zoom,"pan":s.view.pan},"quadratics":s.quadratics.diagnostic(),"compatibility_busy":s.compatibility_busy,"compatibility":s.compatibility_state,"recovery_busy":s.recovery_busy,"recovery_report":s.recovery_report,"adoption_details":s.adoption_details,"node_modes":s.session.document().objects().iter().map(|o|serde_json::json!({"object":o.id.0.to_string(),"host_codes":o.nodetypes.codes,"foreign":format!("{:?}",o.nodetypes.foreign),"invalid_host":o.nodetypes.invalid,"private_authority":o.has_authoritative_state(),"private_state":format!("{:?}",o.private_state),"path":format!("{:?}",o.path)})).collect::<Vec<_>>(),"file_busy":s.files.busy,"file_blocks_edits":s.files.blocks_edits,"file_uncertain":s.files.uncertain,"file_path":s.files.binding.as_ref().map(|b|b.path.display().to_string()),"source_sha256":format!("{:x}",Sha256::digest(s.session.document().source().as_bytes()))});
+        let state = serde_json::json!({"preview_scheduler":s.preview_jobs.diagnostic(),"edit_settings":{"pivot":s.pivot,"cursor":{"x":s.cursor.x,"y":s.cursor.y},"proportional":s.proportional,"connected":s.connected,"radius":s.radius},"reference":reference::diagnostic(s),"pointer_capture":s.pointer_motion.diagnostic(),"visibility":{"manual":format!("{:?}",s.session.hidden_refs()),"focus":format!("{:?}",s.session.focus_refs()),"excluded":s.session.visibility_exclusions().len()},"frame_return":s.frame_return.as_ref().map(|(_,v)|serde_json::json!({"zoom":v.zoom,"pan":v.pan,"autofit":v.autofit})),"mode":if s.session.edit_mode(){"Edit"}else{"Object"},"tool":format!("{:?}",s.tool),"selected":format!("{:?}",s.session.selection().selected),"active":format!("{:?}",s.session.selection().active),"scope":format!("{:?}",s.session.selection().edit_scope),"operation":format!("{:?}",s.modal),"construction_move":s.session.construction_move_active(),"utility":s.session.utility_feedback().map(|u|serde_json::json!({"kind":format!("{:?}",u.settings.kind),"axis":format!("{:?}",u.settings.axis),"reference":format!("{:?}",u.settings.reference),"strength":u.settings.strength,"items":u.items,"moved":u.moved})),"refinement":s.session.refinement_feedback().map(|f|serde_json::json!({"kind":format!("{:?}",f.kind),"count":f.count,"tolerance":f.tolerance,"changed_nodes":f.changed_nodes,"sampled_deviation":f.sampled_deviation,"valid":f.valid,"offset":f.offset,"cleanup":f.cleanup,"removed_loops":f.removed_loops,"bevels":f.bevels})),"drawing_points":s.session.drawing_points(),"drawing":s.session.drawing_feedback().map(|d|serde_json::json!({"method":format!("{:?}",d.method),"phase":format!("{:?}",d.phase),"points":d.points,"confirmed_steps":d.confirmed_steps,"redo_steps":d.redo_steps,"hover":d.hover,"continuation":format!("{:?}",d.continuation)})),"readout":s.status,"gtk_prefer_dark":gtk::Settings::default().as_ref().map(creatiator::prefers_dark),"gtk_theme_name":gtk::Settings::default().and_then(|s|s.gtk_theme_name()).map(|s|s.to_string()),"history":s.session.history_len(),"revision":s.session.revision().0,"dirty":s.session.is_dirty()||s.files.uncertain,"document_dirty":s.session.is_dirty(),"preview_generation":s.generation,"viewport":{"zoom":s.view.zoom,"pan":s.view.pan},"quadratics":s.quadratics.diagnostic(),"compatibility_busy":s.compatibility_busy,"compatibility":s.compatibility_state,"recovery_busy":s.recovery_busy,"recovery_report":s.recovery_report,"adoption_details":s.adoption_details,"node_modes":s.session.document().objects().iter().map(|o|serde_json::json!({"object":o.id.0.to_string(),"host_codes":o.nodetypes.codes,"foreign":format!("{:?}",o.nodetypes.foreign),"invalid_host":o.nodetypes.invalid,"private_authority":o.has_authoritative_state(),"private_state":format!("{:?}",o.private_state),"path":format!("{:?}",o.path)})).collect::<Vec<_>>(),"file_busy":s.files.busy,"file_blocks_edits":s.files.blocks_edits,"file_uncertain":s.files.uncertain,"file_path":s.files.binding.as_ref().map(|b|b.path.display().to_string()),"source_sha256":format!("{:x}",Sha256::digest(s.session.document().source().as_bytes()))});
         std::fs::write(dir.join("state.json"), serde_json::to_vec_pretty(&state)?)?;
         Ok(())
     })();
@@ -1865,7 +2048,7 @@ fn unavailable(s: &Model, id: &str) -> Option<String> {
     if s.files.busy
         && matches!(
             id,
-            "compatibility" | "convert-quadratics" | "quadratic-receipt"
+            "compatibility" | "convert-quadratics" | "convert-arcs" | "quadratic-receipt"
         )
     {
         return Some("Finish the file operation first".into());
@@ -2155,6 +2338,17 @@ fn invoke(ui: &Rc<Ui>, command: &str) {
         refresh(ui);
         return;
     }
+    if command == "read-selection" {
+        let feedback = {
+            let s = ui.state.borrow();
+            selection_feedback(&s)
+        };
+        if !accessibility::announce(&ui.canvas, &feedback) {
+            ui.summary.set_text(&feedback);
+            ui.summary.grab_focus();
+        }
+        return;
+    }
     if command.starts_with("reference-") {
         reference::invoke(ui, command);
         return;
@@ -2179,6 +2373,10 @@ fn invoke(ui: &Rc<Ui>, command: &str) {
             Err(e) => ui.state.borrow_mut().status = e.to_string(),
         }
         refresh(ui);
+        return;
+    }
+    if command == "convert-arcs" {
+        convert_arcs(ui);
         return;
     }
     if command == "convert-quadratics" {
@@ -2351,6 +2549,14 @@ fn invoke(ui: &Rc<Ui>, command: &str) {
             return Ok(());
         }
         match command {
+            "next-element" | "previous-element" => {
+                s.session
+                    .cycle_path_or_node(command == "previous-element")?;
+                s.status = "Selection changed".into();
+            }
+            "read-selection" => {
+                s.status = "Active selection".into();
+            }
             "undo" => {
                 s.session.undo();
                 s.modal = None;
@@ -2907,6 +3113,44 @@ fn display_bound(value: f64) -> String {
     let digits = digits.to_string();
     format!("{}.{}e{}", &digits[..1], &digits[1..], exponent)
 }
+fn convert_arcs(ui: &Rc<Ui>) {
+    let tolerance = ui.state.borrow().arc_tolerance;
+    let result = {
+        let mut s = ui.state.borrow_mut();
+        files::cancel_preview(&mut s);
+        s.session.prepare_arc_conversion(tolerance)
+    };
+    let plan = match result {
+        Ok(plan) => plan,
+        Err(e) => {
+            ui.state.borrow_mut().status = e.to_string();
+            refresh(ui);
+            return;
+        }
+    };
+    if plan.report.arcs == 0 {
+        ui.state.borrow_mut().status = "No arcs in the selected owning paths".into();
+        refresh(ui);
+        return;
+    }
+    let r = &plan.report;
+    let detail = format!(
+        "Optional shape-changing approximation: replace all {} native SVG arcs in {} selected owning paths with {} cubic segments. General elliptical arcs are not exactly ordinary cubics.\nMaximum centerline deviation ≤ {} document units (tolerance {}). This is not exact shape preservation.\nNo conversion is needed to edit line/cubic nodes away from arc endpoints or actual cubic handles. Native arc endpoints remain fixed in those edits.\nApproximation replaces arc parameters. Endpoints and retained IDs stay fixed; new nodes and touched arc sides become Free. Painted stroke/marker appearance can change.\nArc approximation tolerance (u) is under Imported paths. Cancel keeps exact source. Confirm makes one undoable approximation; Save is separate.",
+        r.arcs,
+        r.paths,
+        r.cubics,
+        display_bound(r.document_bound),
+        tolerance
+    );
+    confirm_recovery(
+        ui,
+        "Approximate native arcs with cubics?",
+        detail,
+        "Arc conversion",
+        "Arcs approximated with cubics · shape changed · one undo",
+        move |session| session.commit_arc_conversion(plan),
+    );
+}
 fn recover_modes(ui: &Rc<Ui>, normalize: bool) {
     let plan = {
         let mut s = ui.state.borrow_mut();
@@ -3460,6 +3704,9 @@ fn key_event(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propa
     }
     {
         let mut s = ui.state.borrow_mut();
+        if key != gdk::Key::Escape {
+            flush_pending_move(&mut s);
+        }
         resume_offset_modal(&mut s, true);
     }
     let setting = {
@@ -3507,6 +3754,10 @@ fn key_event(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propa
                 "undo"
             },
         );
+        return glib::Propagation::Stop;
+    }
+    if key == gdk::Key::F4 {
+        invoke(ui, "read-selection");
         return glib::Propagation::Stop;
     }
     if key == gdk::Key::Escape {
@@ -3633,6 +3884,9 @@ fn key_event(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propa
         Some(command)
     } else {
         match key {
+            gdk::Key::Page_Down => Some("next-element"),
+            gdk::Key::Page_Up => Some("previous-element"),
+            gdk::Key::F4 => Some("read-selection"),
             gdk::Key::Tab => Some("mode"),
             gdk::Key::g | gdk::Key::G => Some("move"),
             gdk::Key::r | gdk::Key::R => Some("rotate"),
@@ -3758,6 +4012,7 @@ fn motion_readout(ctx: &editing::Context) -> String {
     }
 }
 fn pointer_scroll(ui: &Rc<Ui>, dy: f64, mods: gdk::ModifierType) {
+    flush_pending_move(&mut ui.state.borrow_mut());
     pointer_capture::sync(ui);
     let mut s = ui.state.borrow_mut();
     if s.modal.as_ref().is_some_and(|m| {
@@ -3794,7 +4049,60 @@ fn zoom_with_modal(s: &mut Model, anchor: (f64, f64), factor: f64) {
         m.last = s.pointer;
     }
 }
+/// Accumulate every Move sample and precision epoch; source preparation is once per frame.
+/// Rotate and other path-dependent tools keep their existing ordered update path.
+fn queue_move_sample(s: &mut Model, point: (f64, f64), mods: gdk::ModifierType) -> Result<bool> {
+    if !s
+        .modal
+        .as_ref()
+        .is_some_and(|m| matches!(m.kind, Kind::Move))
+        || !s.session.operation_active()
+    {
+        return Ok(false);
+    }
+    let root = s
+        .session
+        .document()
+        .document_to_viewport()
+        .ok_or_else(|| Error("Viewport unresolved".into()))?;
+    let inverse = root.inverse()?.values();
+    let linear = [
+        inverse[0] / s.view.zoom,
+        inverse[1] / s.view.zoom,
+        inverse[2] / s.view.zoom,
+        inverse[3] / s.view.zoom,
+    ];
+    let precision = if mods.contains(gdk::ModifierType::SHIFT_MASK) {
+        0.1
+    } else {
+        1.
+    };
+    let modal = s.modal.as_mut().unwrap();
+    modal.rebase_pointer(point);
+    modal.raw = modal.move_delta(point, linear, precision)?;
+    modal.last = point;
+    s.pointer = point;
+    s.pending_move = Some((mods, s.pointer_epoch));
+    Ok(true)
+}
+fn flush_pending_move(s: &mut Model) -> bool {
+    let Some((mods, epoch)) = s.pending_move.take() else {
+        return false;
+    };
+    if epoch != s.pointer_epoch
+        || !s
+            .modal
+            .as_ref()
+            .is_some_and(|m| matches!(m.kind, Kind::Move))
+        || !s.session.operation_active()
+    {
+        return false;
+    }
+    update_modal(s, s.pointer, mods);
+    true
+}
 fn update_modal(s: &mut Model, pointer: (f64, f64), mods: gdk::ModifierType) {
+    s.pending_move = None;
     let Some(modal) = s.modal.clone() else { return };
     let result = (|| -> Result<()> {
         let start = view::to_document(s, modal.start)?;
@@ -4292,6 +4600,9 @@ fn pointer_motion(ui: &Rc<Ui>, x: f64, y: f64, mods: gdk::ModifierType) {
 }
 fn pointer_motion_impl(ui: &Rc<Ui>, x: f64, y: f64, mods: gdk::ModifierType) {
     let mut s = ui.state.borrow_mut();
+    if let Some(probe) = &mut s.frame_timing {
+        probe.input();
+    }
     s.pointer = (x, y);
     // Hovering the canvas must not revive a suspended offset while a field owns input.
     if offset_active(&s) && (!ui.canvas.has_focus() || s.settings) {
@@ -4320,6 +4631,25 @@ fn pointer_motion_impl(ui: &Rc<Ui>, x: f64, y: f64, mods: gdk::ModifierType) {
             Err(e) => s.status = e.to_string(),
         }
     } else if s.modal.is_some() {
+        match queue_move_sample(&mut s, (x, y), mods) {
+            Ok(true) => {
+                drop(s);
+                ui.canvas.queue_draw();
+                return;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                s.session.invalidate_preview(error.clone());
+                s.status = error.to_string();
+                s.pending_move = None;
+                if let Some(m) = s.modal.as_mut() {
+                    m.invalid = true;
+                }
+                drop(s);
+                refresh(ui);
+                return;
+            }
+        }
         s.modal.as_mut().unwrap().rebase_pointer((x, y));
         update_modal(&mut s, (x, y), mods);
     } else if let Some(press) = s.press
@@ -5034,5 +5364,148 @@ mod topology_key_tests {
             fields.push(c)
         }
         assert_eq!(fields.current(), "1e2");
+    }
+}
+
+#[cfg(test)]
+mod selection_readout_tests {
+    use super::*;
+    #[test]
+    fn native_arc_endpoint_readout_explains_fixed_position_without_affecting_other_nodes() {
+        let mut s = new_model(
+            SvgDocument::parse(format!(
+                "<svg xmlns='{SVG_NS}'><path d='M0 0L20 10A30 15 25 0 1 60 30L90 40'/></svg>"
+            ))
+            .unwrap(),
+            None,
+        );
+        s.session.cycle_path_or_node(false).unwrap();
+        let mut selection = s.session.selection().clone();
+        selection
+            .edit_scope
+            .insert(selection.active.unwrap().object());
+        s.session.set_selection(selection).unwrap();
+        s.session.set_edit_mode(true).unwrap();
+        s.session.cycle_path_or_node(false).unwrap();
+        assert!(!selection_summary(&s).contains("position fixed"));
+        s.session.cycle_path_or_node(false).unwrap();
+        assert!(selection_summary(&s).contains("Native arc endpoint (position fixed)"));
+        assert!(selection_summary(&s).contains("In Free · Out Free"));
+    }
+    #[test]
+    fn long_identity_is_separate_and_readout_uses_document_coordinates_and_modes() {
+        let id = "long_identity_".repeat(200);
+        let mut s = new_model(SvgDocument::parse(format!("<svg xmlns='{SVG_NS}'><path id='{id}' transform='translate(30 110)' d='M40 120C50 90 70 80 100 100'/></svg>")).unwrap(), None);
+        s.session.cycle_path_or_node(false).unwrap();
+        assert!(!selection_summary(&s).contains(&id));
+        assert!(selection_summary(&s).len() < 200);
+        let object = s.session.selection().active.unwrap().object();
+        let mut selection = s.session.selection().clone();
+        selection.edit_scope.insert(object);
+        s.session.set_selection(selection).unwrap();
+        s.session.set_edit_mode(true).unwrap();
+        s.session.cycle_path_or_node(false).unwrap();
+        let summary = selection_summary(&s);
+        assert!(summary.contains("X 70 · Y 230 document units"));
+        assert!(summary.contains("In Free · Out Free"));
+        assert_eq!(coordinate(-0.00000001), "0");
+        assert_eq!(coordinate(1.234567), "1.234567");
+    }
+}
+
+#[cfg(test)]
+mod move_frame_tests {
+    use super::*;
+    fn model() -> Model {
+        let mut s=new_model(SvgDocument::parse(format!("<svg xmlns='{SVG_NS}' width='100' height='100'><path d='M10 20C20 0 40 0 50 20' fill='none'/></svg>")).unwrap(),None);
+        s.session.cycle_path_or_node(false).unwrap();
+        let id = s.session.selection().active.unwrap().object();
+        let mut selected = s.session.selection().clone();
+        selected.edit_scope.insert(id);
+        s.session.set_selection(selected).unwrap();
+        s.session.set_edit_mode(true).unwrap();
+        s.session.cycle_path_or_node(false).unwrap();
+        s.session.begin_transform().unwrap();
+        s.view.zoom = 1.;
+        s.view.pan = (0., 0.);
+        s.view.initialized = true;
+        s.view.autofit = false;
+        s.snap = false;
+        s.modal = Some(Modal {
+            kind: Kind::Move,
+            start: (0., 0.),
+            numeric: NumericFields::default(),
+            handle_constraint: HandleMoveConstraint::Free,
+            anchor_constraint: AnchorMoveConstraint::Free,
+            axis: None,
+            drag: false,
+            invalid: false,
+            last: (0., 0.),
+            rebase_pointer: false,
+            raw: (0., 0.),
+            move_basis: None,
+            angle: 0.,
+            factor: 1.,
+        });
+        s
+    }
+    #[test]
+    fn queued_move_matches_ordered_precision_epochs_and_materializes_only_latest_sample() {
+        let mut queued = model();
+        let mut ordered = model();
+        let source = queued.session.document().source().to_string();
+        for (point, mods) in [
+            ((10., 0.), gdk::ModifierType::empty()),
+            ((20., 0.), gdk::ModifierType::SHIFT_MASK),
+            ((30., 4.), gdk::ModifierType::SHIFT_MASK),
+            ((40., 4.), gdk::ModifierType::empty()),
+        ] {
+            assert!(queue_move_sample(&mut queued, point, mods).unwrap());
+            update_modal(&mut ordered, point, mods);
+            assert_eq!(queued.session.document().source(), source);
+        }
+        assert!(flush_pending_move(&mut queued));
+        assert_eq!(
+            queued.session.document().source(),
+            ordered.session.document().source()
+        );
+        assert!(!flush_pending_move(&mut queued));
+        assert!(queued.session.confirm().unwrap());
+        assert_eq!(queued.session.history_len(), 1);
+    }
+    #[test]
+    fn closed_pointer_path_cancel_final_release_and_stale_epoch_keep_transaction_contract() {
+        let mut s = model();
+        let source = s.session.document().source().to_string();
+        for i in 0..120 {
+            assert!(
+                queue_move_sample(&mut s, (i as f64, 10.), gdk::ModifierType::empty()).unwrap()
+            );
+        }
+        queue_move_sample(&mut s, (0., 0.), gdk::ModifierType::empty()).unwrap();
+        flush_pending_move(&mut s);
+        assert_eq!(s.session.document().source(), source);
+        queue_move_sample(&mut s, (8., 4.), gdk::ModifierType::empty()).unwrap();
+        s.pointer_epoch += 1;
+        assert!(!flush_pending_move(&mut s));
+        assert_eq!(s.session.document().source(), source);
+        queue_move_sample(&mut s, (9., 4.), gdk::ModifierType::empty()).unwrap();
+        // Native release/Enter materializes its final coordinate synchronously.
+        update_modal(&mut s, (12., 6.), gdk::ModifierType::empty());
+        assert!(s.pending_move.is_none());
+        assert!(s.session.confirm().unwrap());
+        assert_eq!(s.session.history_len(), 1);
+        s.session.undo();
+        assert_eq!(s.session.document().source(), source);
+        let mut s = model();
+        queue_move_sample(&mut s, (8., 4.), gdk::ModifierType::empty()).unwrap();
+        s.session.cancel();
+        s.modal = None;
+        assert!(!flush_pending_move(&mut s));
+        assert_eq!(s.session.document().source(), source);
+        assert_eq!(s.session.history_len(), 0);
+        let mut s = model();
+        s.modal.as_mut().unwrap().kind = Kind::Rotate;
+        assert!(!queue_move_sample(&mut s, (8., 4.), gdk::ModifierType::empty()).unwrap());
     }
 }

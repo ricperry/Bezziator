@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:example="urn:example:artwork" width="800" height="600" viewBox="0 0 800 600">
+  <title>Embedded image and live text workflow</title>
+  <!-- Source-preservation fixture: do not discard the lettering or image. -->
+  <metadata><example:credit>Local synthetic workflow fixture, CC0</example:credit></metadata>
+  <text id="lettering" x="55" y="90" font-size="34" fill="#273f60">Keep this live lettering</text>
+  <image id="embedded-artwork" x="550" y="140" width="180" height="180" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAAB4CAIAAAD6wG44AAAECklEQVR4nO3dPXITQRCGYYnyGch8A+7ggJQ7mICMmFMQk5vcVyBwwglIHJMR+gQE6xKLZrXanf77uud7I8oY2O1HPaKgSnt8eX48sLq9ib4AZhuBi0fg4hG4eAQuHoGLR+DiEbh4BC4egYtH4OIRuHgELh6Bi3cTfQFW3X3/vfeXPN3f2lxLZMca/x/cwbmlAuRZgY1E18vonQw4xLUtkXQOYBDXNnxpaGBY1zZYaVDgRLTzAJnhgJPSzoNiBgIuQDsPhBnlX7KK6eLcUfwGgwzCrthVjgQuTzsvijnsiB5KN/B+Y4BH050KuWvvI3pM2rM8j2vXDabulOcc/ICpO89tGk7A1G3zmYkHMHUv5TAZc2Dqrmc9H1tgH91vf344/Cl2mU7JENhTl8aXsgLm7u7NaGIo/5vU0ZluJWzFTIAd1neRM7uxxdz0gaN0r/5UitSnl++Izk7onDKw9fpu0c3+CtCdoSYwgu7e78RMcZJpjujsZlGpAZuub4du9heE1jwTbHA3VXZjlXSA7dZ3ZCSVqUJvsFx35NfHlAKw0fpq2aQ2ls8WdIN1VVIbC0MEHtlDPSmw+vlspJv3RSOcMNYGmzLkNZYEBDwmgHUowD66A76GIIA95z6asQhY5W9Y/hNPZyyZc/AGp5t1uiKBA3XHeWGFAYePOPwCfIoBHmS4CAUA4+jiXIld3sBoM0W7HvVcgctPEzA/YFhd2AtTyQkYfIjglyfJAzjF+FJcZEfmwFUHlyUR8NXPe8qlC3u1ks/VMtxg2HmtlPGa17MCrjeppJkAp9ZNffFt+sAFBlTgFk5Jgc/e/8uMBudGhJ9cqrnBOENhp9SA6+nWuCMF4Kf72xqzaAu/L/knSysA//r6IP9NmFFS4PK6gUus8sHwIuDyulPhB7WkfuBBdKPSeq5DJ/BounmXuAd4NN0pT2PFx7LsBh5Td8rHWPehO/uAR9ZN2g5g6jossfozs7YCU/eUnbHFE9E2AVM3b9eBqdtmscRGDzS8AkzdS+ka2z2ucg2YuutpGZs+jPQiMHV9sn7U7DIwdTcmXGKHBwkvAFN3V93GPo+JPgemrk9uDwH/D5i6fe1dYs9HvB9fnh+nH1FX2Oe3769+jyft1OsGU9chf91XYOqqtH5Qh+geDofjz08fQv7gqrUHdRTt1L/34FNcaGEn41jaqZv2S+++fGy/SPW9Iegub/DGSL7S4pKE1A/cRvJ5IMYLR3R37S2RPDzNDd7YOOoISxwA3FaYPNwYAritEnmsseZ7sGJ8O9cKdIM3lkU9cIlzA7fBkkcZgx7R3fFsP6vaBm8pijxkiUcEXsxH3d+42hHdXdWznRu8IxVy5yUmsKg+ck9jAuu3Rd3NmO/B+kG9nf8FpbP1wjOoemoAAAAASUVORK5CYII="/>
+  <g id="editable-layer" transform="translate(30 110)">
+    <path id="editable-curve" d="M40 120 C90 20 180 210 240 100" fill="none" stroke="#3b72b9" stroke-width="4"/>
+    <path id="mixed-line-arc" d="M40 260 H180 A90 60 25 0 1 340 300 L400 340" fill="none" stroke="#e26642" stroke-width="4"/>
+  </g>
+</svg>

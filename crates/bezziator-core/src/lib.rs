@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Finite geometry, coordinate spaces and stable references; no XML, GTK or history.
 pub mod anchor_motion;
+pub mod arc_conversion;
 pub mod connection;
 pub mod curves;
 pub mod extrusion;

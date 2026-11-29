@@ -5,6 +5,8 @@ export APPDIR
 export PATH="$APPDIR/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas"
+export FONTCONFIG_PATH="$APPDIR/usr/etc/fonts"
+export FONTCONFIG_FILE="$FONTCONFIG_PATH/fonts.conf"
 # Loader definitions use a private temporary directory, never personal configuration.
 bezziator_loaders=$(mktemp -d "${TMPDIR:-/tmp}/bezziator-loaders.XXXXXXXX")
 trap 'rm -rf -- "$bezziator_loaders"' EXIT HUP INT TERM

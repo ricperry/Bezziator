@@ -7,6 +7,51 @@ fn target() -> SvgDocument {
 fn source() -> SvgDocument {
     SvgDocument::parse(format!("<s:svg xmlns:s='{SVG_NS}' xmlns:xlink='http://www.w3.org/1999/xlink' width='120' height='100' viewBox='0 0 60 50' fill='url(#grad)' color='green'><s:title id='title'>Import title</s:title><s:defs><s:linearGradient id='base'><s:stop offset='0' stop-color='red'/><s:stop offset='1' stop-color='blue'/></s:linearGradient><s:linearGradient id='grad' xlink:href='#base'/></s:defs><s:g transform='translate(2 3)'><s:path id='p' aria-labelledby='title' fill-rule='evenodd' d='M10 10H40V30H10Z M15 15V25H30V15Z'/><s:path d='M10 35C15 30 25 30 30 35' fill='none' stroke='currentColor' stroke-width='1'/></s:g></s:svg>")).unwrap()
 }
+/// A reviewed subset preserves path context, leaves originals exact and rejects
+/// removed dependencies or unsupported ancestors rather than guessing appearance.
+#[test]
+fn explicit_mixed_path_subset_preserves_original_and_dependency_guards() {
+    let original = include_str!("../../../fixtures/stabilization/mixed-visible.svg");
+    let source = SvgDocument::parse(original).unwrap();
+    let (candidate, omitted) = source.path_import_subset().unwrap();
+    assert_eq!(source.source(), original);
+    assert_eq!(
+        omitted,
+        ["metadata", "text #lettering", "image #embedded-artwork"]
+    );
+    assert_eq!(candidate.objects().len(), 2);
+    let destination = target();
+    let result = destination
+        .import_svg(
+            &candidate,
+            destination.import_placement(&candidate).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(result.objects.len(), 2);
+    for (before, id) in candidate.objects().iter().zip(&result.objects) {
+        let after = result.document.object(*id).unwrap();
+        assert_eq!(
+            before.path.as_ref().unwrap().subpaths.len(),
+            after.path.as_ref().unwrap().subpaths.len()
+        );
+    }
+    for body in [
+        "<text id='removed'>paint</text><path fill='url(#removed)' d='M0 0L1 1'/>",
+        "<g filter='url(#f)'><path d='M0 0L1 1'/><text>omit</text></g>",
+        "<g><path d='M0 0L1 1'/></g><style>path { fill:red }</style>",
+    ] {
+        let d = SvgDocument::parse(format!(
+            "<svg xmlns='{SVG_NS}' width='20' height='20'>{body}</svg>"
+        ))
+        .unwrap();
+        // Stylesheets influence surviving paths and must never be silently omitted.
+        assert!(
+            d.path_import_subset()
+                .and_then(|(s, _)| destination.import_svg(&s, destination.import_placement(&s)?))
+                .is_err()
+        );
+    }
+}
 #[test]
 fn import_complete_group_gradient_refs_compounds_and_root_defaults_repeatedly() {
     let t = target();

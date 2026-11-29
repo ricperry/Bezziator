@@ -238,6 +238,8 @@ pub fn dialog_header(window: &impl IsA<gtk::Window>, title: &str) {
     header.set_title_widget(Some(&label));
     window.set_titlebar(Some(&header));
 }
+/// Presents native help, shortcuts or About without changing document authority.
+/// About reads the build's Cargo metadata and exposes its repository as a native link.
 pub fn information(ui: &Rc<Ui>, command: &str) {
     let Some(parent) = ui.window.upgrade() else {
         return;
@@ -261,8 +263,9 @@ pub fn information(ui: &Rc<Ui>, command: &str) {
         "about" => (
             "About Bezziator",
             format!(
-                "Bezziator {}\n\nA native path and node editor with Blender-style canvas interaction and source-preserving SVG documents.\n\nCopyright © 2026 Richard Perry\nGNU General Public License version 3 or later.\n\nBuilt with Rust, GTK4, Cairo and resvg.\nApplication ID: org.bezziator.Editor",
-                env!("CARGO_PKG_VERSION")
+                "Bezziator {}\n\nA native path and node editor with Blender-style canvas interaction and source-preserving SVG documents.\n\nCopyright © 2026 Richard Perry\nGNU General Public License version 3 or later ({}).\n\nBuilt with Rust, GTK4, Cairo and resvg.\nApplication ID: org.bezziator.Editor",
+                env!("CARGO_PKG_VERSION"),
+                env!("CARGO_PKG_LICENSE")
             ),
         ),
         _ => (
@@ -301,6 +304,12 @@ pub fn information(ui: &Rc<Ui>, command: &str) {
     heading.add_css_class("suite-section-title");
     content.append(&heading);
     content.append(&scroll);
+    if command == "about" {
+        let repository =
+            gtk::LinkButton::with_label(env!("CARGO_PKG_REPOSITORY"), "GitHub repository");
+        repository.set_halign(gtk::Align::Start);
+        content.append(&repository);
+    }
     let close = gtk::Button::with_mnemonic("_Close");
     close.add_css_class("suite-dialog-actions");
     content.append(&close);

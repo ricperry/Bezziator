@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:example="urn:example:artwork" width="800" height="600" viewBox="0 0 800 600">
+  <title>Mixed SVG path editing exercise</title>
+  <!-- Source-preservation fixture: do not discard the lettering or image. -->
+  <metadata><example:credit>Local synthetic workflow fixture, CC0</example:credit></metadata>
+  <text id="lettering" x="55" y="90" font-size="34" fill="#273f60">Keep this live lettering</text>
+  <image id="unmanaged-photo" x="550" y="140" width="180" height="180" href="missing-local-reference.png"/>
+  <g id="editable-layer" transform="translate(30 110)">
+    <path id="editable-curve" d="M40 120 C90 20 180 210 240 100" fill="none" stroke="#3b72b9" stroke-width="4"/>
+    <path id="mixed-line-arc" d="M40 260 H180 A90 60 25 0 1 340 300 L400 340" fill="none" stroke="#e26642" stroke-width="4"/>
+  </g>
+</svg>

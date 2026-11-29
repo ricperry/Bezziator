@@ -12,8 +12,8 @@ pub struct PreviewProfile {
 impl PreviewProfile {
     pub fn cpu() -> Self {
         Self {
-            id: "resvg-0.48.1/text-disabled/images-denied/v1".into(),
-            text_enabled: false,
+            id: "resvg-0.48.1/system-text/bounded-embedded-raster/v2".into(),
+            text_enabled: true,
             images_denied: true,
         }
     }
@@ -31,6 +31,7 @@ pub enum PreviewIssue {
     TextDisabled,
     UninterpretedPathGeometry,
     ImageResourceDenied,
+    EmbeddedRasterLimits,
     ExternalFilterImageDenied,
     ForeignRenderingUnverified,
     ExternalStyleUnverified,
@@ -51,8 +52,9 @@ impl PreviewIssue {
                 "Text is not drawn in this preview; SVG text is preserved.".into()
             }
             Self::ImageResourceDenied => {
-                "This preview does not load local, embedded or network images; SVG references are preserved.".into()
+                "Linked or unsupported image is preserved but not drawn. Embed PNG, JPEG or WebP to preview it, or use Import reference image for a tracing resource.".into()
             }
+            Self::EmbeddedRasterLimits => "Embedded PNG/JPEG/WebP is previewed within 8 MiB per image, 16384 per side and 16 megapixels total. Invalid/over-budget resources are omitted; source is preserved.".into(),
             Self::ExternalFilterImageDenied => {
                 "This preview does not load external filter images; internal element references may render."
                     .into()
@@ -134,6 +136,8 @@ pub struct CompatibilityRow {
     pub retention: Retention,
     pub object_affine: bool,
     pub partial_geometry: bool,
+    /// Whole-path Q/A restriction used by node Move/Rotate/Scale, distinct from source guards.
+    pub node_transform_notice: Option<&'static str>,
     pub local_guards: Vec<FindingId>,
     pub preview: PreviewCapability,
     pub preview_issues: Vec<PreviewIssue>,
@@ -192,7 +196,8 @@ impl CompatibilityReport {
             .iter()
             .any(|i| i.detail().to_lowercase().contains(&query));
         for (index, row) in self.rows.iter().enumerate() {
-            let editing = !row.object_affine || !row.partial_geometry;
+            let editing =
+                !row.object_affine || !row.partial_geometry || row.node_transform_notice.is_some();
             let preview = matches!(
                 self.effective_preview(row),
                 PreviewCapability::Limited | PreviewCapability::Unavailable
@@ -271,6 +276,9 @@ impl CompatibilityReport {
             },
             self.effective_preview(r)
         );
+        if let Some(notice) = r.node_transform_notice {
+            s.push_str(&format!("\n{notice}"));
+        }
         for id in &r.local_guards {
             let f = &self.guards[id.0];
             s.push_str(&format!("\n{:?}: {} [finding {}]", f.code, f.detail, id.0));
@@ -368,7 +376,8 @@ impl CompatibilityReport {
                 self.counts.opaque_elements += 1
             }
             self.counts.object_editable += usize::from(row.object_affine);
-            self.counts.partial_editable += usize::from(row.partial_geometry);
+            self.counts.partial_editable +=
+                usize::from(row.partial_geometry && row.node_transform_notice.is_none());
             match self.effective_preview(row) {
                 PreviewCapability::Limited => self.counts.preview_limited += 1,
                 PreviewCapability::Unavailable => self.counts.preview_unavailable += 1,
@@ -435,7 +444,16 @@ impl SvgDocument {
                     && n.name == "image"
                     && self.reference_node() != Some(index)
                 {
-                    issues.push(PreviewIssue::ImageResourceDenied)
+                    issues.push(
+                        if n.attributes
+                            .iter()
+                            .any(|a| a.name == "href" && embedded_raster_href(&a.value))
+                        {
+                            PreviewIssue::EmbeddedRasterLimits
+                        } else {
+                            PreviewIssue::ImageResourceDenied
+                        },
+                    )
                 }
                 if profile.images_denied && n.name == "feImage" {
                     let href = get("href").or_else(|| {
@@ -447,8 +465,11 @@ impl SvgDocument {
                             })
                             .map(|a| a.value.as_str())
                     });
-                    if href.is_some_and(|h| !h.trim().starts_with('#')) {
+                    if href.is_some_and(|h| !h.trim().starts_with('#') && !embedded_raster_href(h))
+                    {
                         issues.push(PreviewIssue::ExternalFilterImageDenied)
+                    } else if href.is_some_and(embedded_raster_href) {
+                        issues.push(PreviewIssue::EmbeddedRasterLimits)
                     }
                 }
                 if n.name == "link" {
@@ -574,6 +595,23 @@ impl SvgDocument {
             let partial_geometry = o.is_some_and(|o| {
                 self.blocking_for(o, EditAction::PartialGeometry).is_none() && o.path.is_some()
             });
+            let node_transform_notice = o.and_then(|o| o.path.as_ref()).and_then(|p| {
+                let mut arcs = false;
+                let mut quadratics = false;
+                for segment in p.subpaths.iter().flat_map(|sub| &sub.segments) {
+                    arcs |= matches!(segment.kind, SegmentKind::Arc { .. });
+                    quadratics |= matches!(segment.kind, SegmentKind::Quadratic { .. });
+                }
+                match (arcs, quadratics) {
+                    (true, true) => Some("Edit independent line/cubic nodes and actual cubic handles directly. Native SVG arcs and quadratics stay exact, with their endpoints fixed during node transforms. No curve conversion is needed. Arc approximation is optional and shape-changing."),
+                    (true, false) => Some("Edit line/cubic nodes and actual cubic handles directly; native SVG arcs stay exact, with their endpoints fixed during node transforms. No arc conversion is needed. Optional arc-to-cubic approximation changes shape."),
+                    (false, true) => Some("Edit independent line/cubic nodes and actual cubic handles directly; native quadratics stay exact, with their endpoints fixed during node transforms. No quadratic conversion is needed."),
+                    _ => None,
+                }
+            });
+            if let Some(notice) = node_transform_notice {
+                search.push_str(&notice.to_lowercase());
+            }
             rows.push(CompatibilityRow {
                 locator,
                 retention: if o.is_some_and(|o| o.path.is_some()) {
@@ -583,6 +621,7 @@ impl SvgDocument {
                 },
                 object_affine,
                 partial_geometry,
+                node_transform_notice,
                 local_guards,
                 preview,
                 preview_issues: issues,

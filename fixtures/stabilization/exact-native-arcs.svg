@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:example="urn:example:artwork" width="900" height="650" viewBox="0 0 900 650">
+  <title>Exact native arc editing exercise</title>
+  <metadata><example:credit>Local synthetic workflow fixture, CC0</example:credit></metadata>
+  <text x="40" y="45" font-size="24">Native elliptical arcs stay native and exact</text>
+  <g transform="matrix(1.25 .2 -.3 .8 25 70)">
+    <path id="mixed-native-arcs" fill="none" stroke="#e26642" stroke-width="4" d="m20 30 80 0 h80 a12 7 37 0 1 95 25 l50 20 A80 30 -25 1 0 470 120 C500 150 510 70 550 100 l30 -10 z m30 230 l60 10 c20 -30 40 30 70 0 a70 32 15 1 1 110 20 l50 20 z"/>
+  </g>
+  <path id="unaffected" d="M70 500 C180 450 250 570 360 510" fill="none" stroke="#3b72b9" stroke-width="5"/>
+</svg>

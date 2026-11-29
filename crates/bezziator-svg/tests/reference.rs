@@ -128,7 +128,7 @@ fn png_pose_and_relocation_limits_are_narrow() {
 }
 
 #[test]
-fn unmanaged_filter_image_with_approved_bytes_is_still_denied() {
+fn embedded_filter_image_and_internal_reference_reach_bounded_renderer() {
     let doc = base().set_reference_image(Some(&image())).unwrap();
     let href = doc.nodes()[doc.reference_node().unwrap()]
         .attributes
@@ -140,7 +140,10 @@ fn unmanaged_filter_image_with_approved_bytes_is_still_denied() {
     let source=doc.source().replace("</svg>",&format!("<defs><filter id='f'><feImage href='{href}'/></filter><filter id='internal'><feImage href='#p'/></filter></defs></svg>"));
     let doc = SvgDocument::parse(source.clone()).unwrap();
     let (preview, _) = doc.preview_projection().unwrap();
-    assert!(preview.contains("<feImage href=''/>") && preview.contains("<feImage href='#p'/>"));
+    assert!(
+        preview.contains(&format!("<feImage href='{href}'/>"))
+            && preview.contains("<feImage href='#p'/>")
+    );
     assert_eq!(doc.source(), source);
 }
 #[test]

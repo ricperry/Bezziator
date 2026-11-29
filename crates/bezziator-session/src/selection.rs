@@ -92,6 +92,51 @@ fn eligible_reference(
     }
 }
 impl Session {
+    /// Source-order single-target navigation for keyboard and assistive technology.
+    pub fn cycle_path_or_node(&mut self, backwards: bool) -> Result<()> {
+        if self.operation.is_some() {
+            return Err(Error(
+                "Finish or cancel the current operation before navigating".into(),
+            ));
+        }
+        let edit = self.current.edit_mode;
+        let eligible = items(&self.current.document)
+            .into_iter()
+            .map(|i| i.reference)
+            .filter(|r| {
+                matches!(r, Ref::Anchor(..)) == edit
+                    && (edit || matches!(r, Ref::Object(_)))
+                    && self.is_ref_visible(*r)
+                    && self
+                        .current
+                        .document
+                        .object(r.object())
+                        .is_ok_and(|o| o.visible && !o.locked)
+                    && (!edit || self.current.selection.edit_scope.contains(&r.object()))
+            })
+            .collect::<Vec<_>>();
+        if eligible.is_empty() {
+            return Err(Error(
+                "No visible unlocked paths or nodes in this editing scope".into(),
+            ));
+        }
+        let index = self
+            .current
+            .selection
+            .active
+            .and_then(|r| eligible.iter().position(|v| *v == r));
+        let index = match index {
+            Some(i) if backwards => (i + eligible.len() - 1) % eligible.len(),
+            Some(i) => (i + 1) % eligible.len(),
+            None if backwards => eligible.len() - 1,
+            None => 0,
+        };
+        let r = eligible[index];
+        let mut selection = self.current.selection.clone();
+        selection.selected = BTreeSet::from([r]);
+        selection.active = Some(r);
+        self.set_selection(selection)
+    }
     fn selection_candidate(
         &self,
         command: &SelectionCommand,

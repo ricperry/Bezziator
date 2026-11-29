@@ -69,3 +69,5 @@ Live Subdivide/Simplify are shared menu/F3/inspector actions, with no new global
 ## Shared application shell
 
 Application-wide native actions: Ctrl+W/Ctrl+Q close through the existing dirty-save workflow; Ctrl+, opens Settings; Ctrl+0 fits; Ctrl++/Ctrl+− zooms; F1 opens local Help; Ctrl+? opens Keyboard Shortcuts. F10 opens Main Menu; F6 switches canvas/Settings regions. Ctrl+Y is a canvas-only Redo alias. Native text fields retain their own clipboard, undo/redo and Tab behavior. Existing unmodified Blender canvas bindings remain unchanged.
+
+Keyboard selection and readback: on the focused canvas, Page Down / Page Up selects the next/previous visible unlocked path in Object Mode, or node within current Edit scope. F4 reads active coordinates and handle modes. G → numeric X → Tab → numeric Y → Enter moves and confirms. On GTK 4.12 the F4 fallback focuses the selectable native summary; F6 returns to the canvas. Full source XML IDs remain selectable in their own read-only field.

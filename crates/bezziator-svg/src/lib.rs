@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Preserved SVG source and typed bindings. Only validated local patches may create a new document.
 mod accounting;
+mod arc_conversion;
+pub use arc_conversion::ArcConversionReport;
 mod import;
 pub use import::ImportedSvg;
 mod reference;
@@ -105,6 +107,17 @@ pub struct SvgDocument {
     document_to_viewport: Option<Affine<Document, Viewport>>,
     reports: Vec<String>,
     guards: GuardPool,
+}
+/// Raster data URLs eligible for the renderer's independent decoding/resource checks.
+fn embedded_raster_href(value: &str) -> bool {
+    [
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/jpg;base64,",
+        "data:image/webp;base64,",
+    ]
+    .iter()
+    .any(|prefix| value.trim().starts_with(prefix))
 }
 fn xml_escape(value: &str) -> String {
     value
@@ -985,6 +998,31 @@ impl SvgDocument {
     }
     /// Disposable editor-object suppression; original source/IDs/references are untouched.
     /// All patches share ORIGINAL source ranges, before root-transform neutralization.
+    /// Identity for a static backdrop: changes wholly inside excluded path elements
+    /// do not invalidate it. All ancestors, styles, resources and other source stay keyed.
+    pub fn preview_backdrop_key(&self, hidden: &BTreeSet<ObjectId>) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut ranges = self
+            .objects
+            .iter()
+            .filter(|o| hidden.contains(&o.id))
+            .map(|o| self.nodes[o.node].range.clone())
+            .collect::<Vec<_>>();
+        ranges.sort_by_key(|r| r.start);
+        let mut hash = Sha256::new();
+        let mut cursor = 0;
+        for range in ranges {
+            if range.start >= cursor {
+                hash.update(&self.source.as_bytes()[cursor..range.start]);
+                cursor = range.end;
+            }
+        }
+        hash.update(&self.source.as_bytes()[cursor..]);
+        for id in hidden {
+            hash.update(id.0.to_le_bytes());
+        }
+        hash.finalize().into()
+    }
     pub fn preview_projection_hidden(
         &self,
         hidden: &BTreeSet<ObjectId>,
@@ -1002,8 +1040,8 @@ impl SvgDocument {
         if let Some(a) = attribute {
             patches.push((a.value_range.clone(), String::new()));
         }
-        // The renderer only receives the one validated owned embedded image.
-        // Unmanaged image source remains byte-exact in the document and native Save.
+        // Embedded rasters are admitted by the bounded renderer. Linked resources
+        // and nested SVG remain source-only; this disposable projection never saves.
         for (i, node) in self.nodes.iter().enumerate() {
             if node.namespace.as_deref() == Some(SVG_NS)
                 && matches!(node.name.as_str(), "image" | "feImage")
@@ -1013,6 +1051,7 @@ impl SvgDocument {
                     if a.name == "href"
                         && (a.namespace.is_none()
                             || a.namespace.as_deref() == Some("http://www.w3.org/1999/xlink"))
+                        && !embedded_raster_href(&a.value)
                         && (node.name != "feImage" || !a.value.trim().starts_with('#'))
                     {
                         patches.push((a.value_range.clone(), String::new()));

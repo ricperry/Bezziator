@@ -80,19 +80,22 @@ impl ReportView {
                 PreviewCapability::NotApplicable => "not directly drawn",
             };
             let summary = format!(
-                "{source}\nObject editing: {} · Node editing: {}\n{preview}",
+                "{source}\nObject transforms: {} · Node transforms: {}\n{preview}",
                 if r.object_affine {
                     "available"
                 } else {
                     "blocked / unsupported"
                 },
-                if r.partial_geometry {
+                if r.partial_geometry && r.node_transform_notice.is_none() {
                     "available"
                 } else {
                     "blocked / unsupported"
                 }
             );
             group.append(&label(&summary));
+            if let Some(notice) = r.node_transform_notice {
+                group.append(&label(notice));
+            }
             for id in r.local_guards.iter().take(8) {
                 let f = &self.report.guards[id.0];
                 group.append(&label(&clipped(&f.detail, 220)))
@@ -143,6 +146,16 @@ impl ReportView {
         }
     }
 }
+pub(super) fn document_summary(document: &SvgDocument) -> String {
+    let report = document.compatibility_report(PreviewProfile::cpu(), 0);
+    format!(
+        "{} paths: {} node-editable · {} preserved source elements · {} preview limits. Compatibility… explains each object; Tab edits a selected path.",
+        report.counts.bound_paths,
+        report.counts.partial_editable,
+        report.counts.opaque_elements,
+        report.counts.preview_limited + report.counts.preview_unavailable
+    )
+}
 pub fn show(ui: &Rc<Ui>) {
     let Some(parent) = ui.window.upgrade() else {
         return;
@@ -182,7 +195,7 @@ pub fn show(ui: &Rc<Ui>) {
     outer.set_margin_bottom(12);
     let counts = report.counts;
     let summary = label(&format!(
-        "SVG: {} elements · {} path bindings\nEditable paths: {} object / {} node\nPreview: {} limited / {} unavailable",
+        "SVG: {} elements · {} path bindings\nPath transforms: {} object / {} node\nPreview: {} limited / {} unavailable",
         counts.elements,
         counts.bound_paths,
         counts.object_editable,
@@ -193,7 +206,7 @@ pub fn show(ui: &Rc<Ui>) {
     summary.set_tooltip_text(Some("Editing counts refer to paths. Preview categories are independent of editing permission; no known limitation does not prove fidelity."));
     outer.append(&summary);
     outer.append(&label(
-        "SVG source is retained; preview limits do not remove content.",
+        "SVG source is retained; preview limits do not remove content. Open mixed SVGs to edit supported paths in place. Live text uses installed fonts; bounded embedded PNG/JPEG/WebP images preview. Linked or unsupported images stay preserved with an actionable notice below. Select a path, convert its arcs if needed, then Tab to edit its nodes.",
     ));
     let query = gtk::SearchEntry::new();
     query.set_placeholder_text(Some("Search names, IDs and reasons"));

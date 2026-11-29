@@ -6,7 +6,7 @@ Part of [**Creatiator Suite**](https://ricperry.github.io/CreatiatorSuite/), alo
 
 ## Get the app
 
-The native Rust/GTK4 source is available in this repository. Local development Flatpak and AppImage builds are described in [Installing](docs/INSTALLING.md); this source update does not publish new binary releases. Build the native application or both package formats with [Building](docs/BUILDING.md). The current workspace version is 0.1.0.
+Download the x86_64 AppImage or Flatpak from [GitHub Releases](https://github.com/ricperry/Bezziator/releases/tag/v0.1.1), then follow [Installing](docs/INSTALLING.md). The current version is **0.1.1**; [release notes](CHANGELOG.md) describe the changes. Native source and independent package builds are covered by [Building](docs/BUILDING.md).
 
 ## First steps
 
@@ -38,7 +38,7 @@ Ctrl+N/O/S/Shift+S handles documents, Ctrl+W/Q closes through the safe dirty wor
 
 The Rust workspace separates geometry, SVG preservation, Session history and the GTK adapter. The checked-in [creatiator crate](shared/creatiator/README.md) supplies the common stylesheet and system-theme bridge. Use the format/test/Clippy/build commands in [Building](docs/BUILDING.md). Builds are independent of sibling checkouts and registry publication. Fedora/GNOME/Wayland and AMD systems are targets, with a complete CPU path.
 
-The local goal capability set and representative native workflows are documented in [the matrix assessment](ProgressTracker.md#required-matrix-assessment--local-capability-set-delivered). The publication snapshot passes 424 workspace tests. Private Sway evidence does not establish GNOME/Mutter, physical AMD, full screen-reader or human acceptance. User artwork remains preserved locally; the complete archived implementation is included in the source tree.
+The local goal capability set and representative native workflows are documented in [the matrix assessment](ProgressTracker.md#required-matrix-assessment--local-capability-set-delivered). The stabilization source passes 449 workspace tests. Scoped private GNOME, package, Orca and exact SVG checks are recorded in [the qualification report](docs/evidence/editing/stabilization-20261128/qualification.md) and [native-curve proof](docs/evidence/editing/stabilization-20261128/exact-native-arcs.md); these do not imply exhaustive platform or accessibility acceptance. The artist confirmed precise placement on the earlier named tracing build, as attributed in those reports. User artwork remains preserved locally; the complete archived implementation is included in the source tree.
 
 ## License and credits
 

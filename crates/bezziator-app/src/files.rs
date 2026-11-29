@@ -101,7 +101,7 @@ enum Effect {
     None,
     New,
     Opened(Box<file_io::Opened>),
-    Imported(Box<SvgDocument>),
+    Imported(Box<SvgDocument>, PathBuf),
     Close,
     Reload(PathBuf),
 }
@@ -226,17 +226,16 @@ async fn chosen(
         d.open_future(Some(window)).await
     };
     match result {
-        Ok(f) => f
-            .path()
-            .map(|p| {
-                ui.state.borrow_mut().files.last_folder = p.parent().map(|p| p.to_owned());
-                Some(p)
-            })
-            .ok_or_else(|| file_io::Error {
+        Ok(f) => {
+            let path = f.path().ok_or_else(|| file_io::Error {
                 kind: file_io::Kind::Unsupported,
                 message: "Choose a local filesystem destination; remote URIs are unsupported"
                     .into(),
-            }),
+            })?;
+            let path = worker(move || file_io::chooser_route(&path)).await?;
+            ui.state.borrow_mut().files.last_folder = path.parent().map(|p| p.to_owned());
+            Ok(Some(path))
+        }
         Err(e) if dismissed(&e) => {
             message(ui, "File chooser canceled");
             Ok(None)
@@ -367,7 +366,10 @@ async fn save(
                         continue;
                     }
                     2 if can_reload => return Ok(Saved::Reload(old.unwrap().path)),
-                    _ => return Ok(Saved::Cancel),
+                    _ => {
+                        message(ui, "Save canceled · destination was not overwritten");
+                        return Ok(Saved::Cancel);
+                    }
                 }
             }
             Err(e) => return Err(e),
@@ -428,8 +430,9 @@ async fn run(
             };
             message(ui, "Reading supported SVG paths for import…");
             let cancel = ui.state.borrow().files.cancel.clone();
-            let opened = worker(move || file_io::open(&path, &cancel)).await?;
-            Ok(Effect::Imported(Box::new(opened.document)))
+            let source_path = path.clone();
+            let opened = worker(move || file_io::open(&source_path, &cancel)).await?;
+            Ok(Effect::Imported(Box::new(opened.document), path))
         }
         Intent::Save | Intent::SaveAs => {
             match save(ui, window, stamp, matches!(intent, Intent::SaveAs)).await? {
@@ -469,6 +472,7 @@ fn start(ui: &Rc<Ui>, intent: Intent) {
         let mut reload = None;
         let mut close = false;
         let mut imported = false;
+        let mut import_recovery = None;
         match result {
             Ok(effect) => {
                 let mut s = ui.state.borrow_mut();
@@ -486,16 +490,19 @@ fn start(ui: &Rc<Ui>, intent: Intent) {
                         s.files.replaced();
                         s.tool = Tool::Select;
                         view::reset_document_view(&mut s);
-                        s.status = "Document ready".into();
+                        s.status = compatibility::document_summary(s.session.document());
                     }
-                    Effect::Imported(incoming) => match apply_import(&mut s, &incoming) {
+                    Effect::Imported(incoming, path) => match apply_import(&mut s, &incoming) {
                         Ok(count) => {
                             imported = true;
                             s.reference_adjust = false;
                             s.settings = false;
                             s.status = format!("Imported {count} paths · one undo");
                         }
-                        Err(e) => s.status = e.to_string(),
+                        Err(e) => {
+                            s.status = format!("Import stopped: {e} · Open the source SVG to edit supported paths and preserve all content");
+                            import_recovery = Some((path, e.to_string(), incoming));
+                        }
                     },
                     Effect::Close => close = true,
                     Effect::Reload(p) => reload = Some(p),
@@ -518,6 +525,29 @@ fn start(ui: &Rc<Ui>, intent: Intent) {
             }
         }
         refresh(&ui);
+        if let Some((path, reason, incoming)) = import_recovery {
+            let subset = incoming.path_import_subset().ok().filter(|(candidate, _)| {
+                let s = ui.state.borrow();
+                let d = s.session.committed_document();
+                d.import_placement(candidate).and_then(|p| d.import_svg(candidate, p)).is_ok()
+            });
+            let detail = subset.as_ref().map(|(_, omitted)| format!("\n\nImport paths only copies supported paths/resources as one undo, omitting these complete subtrees: {}. The original file is unchanged. This does not import the complete artwork.", omitted.join(", "))).unwrap_or_default();
+            let options = if subset.is_some() { vec!["Cancel", "Open source SVG", "Import paths only"] } else { vec!["Cancel", "Open source SVG"] };
+            let answer = choice(&ui, &window, "Choose how to use this SVG", &format!(
+                "{reason}\n\nOpen keeps the complete source document, including text, images and unsupported content. Select a supported path and press Tab to edit. Native Save preserves the rest. Opening replaces this document through the usual Save / Discard / Cancel workflow.{detail}"), &options).await;
+            if answer == 1 {
+                start(&ui, Intent::OpenPath(path));
+                return;
+            }
+            if answer == 2 && let Some((candidate, _)) = subset {
+                let result = apply_import(&mut ui.state.borrow_mut(), &candidate);
+                match result {
+                    Ok(count) => { imported = true; ui.state.borrow_mut().status = format!("Imported {count} paths only · original file unchanged · one undo"); }
+                    Err(e) => message(&ui, format!("Path subset import stopped: {e}")),
+                }
+                refresh(&ui);
+            }
+        }
         if close {
             window.destroy();
             return;

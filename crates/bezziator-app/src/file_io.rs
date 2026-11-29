@@ -137,7 +137,109 @@ pub fn route(path: &Path) -> Result<PathBuf> {
     }
     Ok(out)
 }
+/// Resolve only a chooser-granted document portal route in a real Flatpak.
+/// The authenticated portal supplies its mountpoint; its canonical target must
+/// be the sandbox's per-application FUSE view. All remaining components retain
+/// the ordinary no-symlink policy, fingerprints and atomic publication checks.
+pub fn chooser_route(path: &Path) -> Result<PathBuf> {
+    let original = match route(path) {
+        Ok(path) => return Ok(path),
+        Err(error) => error,
+    };
+    if std::env::var_os("FLATPAK_ID").is_none() || !Path::new("/.flatpak-info").is_file() {
+        return Err(original);
+    }
+    use gtk::gio;
+    let mount = (|| {
+        let proxy = gio::DBusProxy::for_bus_sync(
+            gio::BusType::Session,
+            gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES
+                | gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS,
+            None,
+            "org.freedesktop.portal.Documents",
+            "/org/freedesktop/portal/documents",
+            "org.freedesktop.portal.Documents",
+            None::<&gio::Cancellable>,
+        )
+        .ok()?;
+        use gio::prelude::DBusProxyExt;
+        let reply = proxy
+            .call_sync(
+                "GetMountPoint",
+                None,
+                gio::DBusCallFlags::NONE,
+                1500,
+                None::<&gio::Cancellable>,
+            )
+            .ok()?;
+        let bytes = reply.child_value(0).get::<Vec<u8>>()?;
+        use std::os::unix::ffi::OsStringExt;
+        Some(PathBuf::from(std::ffi::OsString::from_vec(
+            bytes.strip_suffix(&[0]).unwrap_or(&bytes).to_vec(),
+        )))
+    })();
+    let Some(mount) = mount else {
+        return Err(original);
+    };
+    let view = Path::new("/run/flatpak/doc");
+    if !portal_fuse_view(view)? {
+        return Err(original);
+    }
+    portal_file_candidate(path, &mount, view)
+}
+/// Verify the known sandbox view before accepting its platform-owned root alias.
+fn portal_fuse_view(view: &Path) -> Result<bool> {
+    let view = route(view)?;
+    let file = File::open(view)?;
+    fuse_descriptor(&file)
+}
+/// Inspect the filesystem behind the live descriptor, rather than path spelling.
+fn fuse_descriptor(file: &File) -> Result<bool> {
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: live directory descriptor and writable storage for exactly statfs.
+    if unsafe { libc::fstatfs(file.as_raw_fd(), info.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    // SAFETY: successful fstatfs initialized the complete structure.
+    Ok(unsafe { info.assume_init() }.f_type == 0x65735546)
+}
+/// The portal synthesizes its host-path xattr per filename; it is not artwork
+/// metadata and cannot be copied to a staging file. Never omit it on ordinary IO.
+fn portal_descriptor(file: &File) -> bool {
+    if std::env::var_os("FLATPAK_ID").is_none() || !Path::new("/.flatpak-info").is_file() {
+        return false;
+    }
+    let Ok(path) = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) else {
+        return false;
+    };
+    let Ok(suffix) = path.strip_prefix("/run/flatpak/doc") else {
+        return false;
+    };
+    let parts = suffix.components().collect::<Vec<_>>();
+    parts.len() == 2
+        && parts.iter().all(|c| matches!(c, Component::Normal(_)))
+        && fuse_descriptor(file).unwrap_or(false)
+}
+/// Map exactly one grant and filename, never arbitrary nested symlink routes.
+fn portal_file_candidate(path: &Path, mount: &Path, view: &Path) -> Result<PathBuf> {
+    let rejected = || {
+        fail(
+            Kind::Unsupported,
+            "Choose a direct document-portal file; arbitrary symlink routes remain unsupported",
+        )
+    };
+    let suffix = path.strip_prefix(mount).map_err(|_| rejected())?;
+    let parts = suffix.components().collect::<Vec<_>>();
+    if parts.len() != 2
+        || parts.iter().any(|c| !matches!(c, Component::Normal(_)))
+        || fs::canonicalize(mount)? != view
+    {
+        return Err(rejected());
+    }
+    route(&view.join(suffix))
+}
 fn attrs(file: &File) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
+    let portal = portal_descriptor(file);
     let fd = file.as_raw_fd();
     // SAFETY: null buffer requests only the required length on a live owned descriptor.
     let len = unsafe { libc::flistxattr(fd, std::ptr::null_mut(), 0) };
@@ -170,6 +272,9 @@ fn attrs(file: &File) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
     let mut result = BTreeMap::new();
     let mut total = 0usize;
     for raw in names.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        if portal && raw == b"user.document-portal.host-path" {
+            continue;
+        }
         if result.len() >= 1024 {
             return Err(fail(Kind::Unsupported, "Too many extended attributes"));
         }
@@ -732,6 +837,36 @@ mod tests {
         assert!(write(&b, "change", &c).is_err());
         assert_eq!(fs::read_to_string(&p).unwrap(), SVG);
     }
+    /// The one platform root alias can resolve; file/extra-directory aliases,
+    /// traversal, and another mount's files retain the existing route guard.
+    #[test]
+    fn document_portal_root_resolution_keeps_regular_alias_guards() {
+        let d = Dir::new();
+        let view = d.0.join("view");
+        fs::create_dir_all(view.join("grant")).unwrap();
+        let file = view.join("grant/art.svg");
+        fs::write(&file, SVG).unwrap();
+        let mount = d.0.join("portal");
+        std::os::unix::fs::symlink(&view, &mount).unwrap();
+        let chosen = mount.join("grant/art.svg");
+        assert!(route(&chosen).is_err());
+        let resolved = portal_file_candidate(&chosen, &mount, &view).unwrap();
+        assert_eq!(resolved, file);
+        let c = Cancel::default();
+        let opened = open(&resolved, &c).unwrap();
+        assert_eq!(opened.document.source(), SVG);
+        std::os::unix::fs::symlink(&file, view.join("grant/alias.svg")).unwrap();
+        for candidate in [
+            mount.join("grant/alias.svg"),
+            mount.join("grant/../art.svg"),
+            mount.join("grant/sub/art.svg"),
+            file.clone(),
+        ] {
+            assert!(portal_file_candidate(&candidate, &mount, &view).is_err());
+        }
+        assert!(portal_file_candidate(&chosen, &mount, &d.0).is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), SVG);
+    }
     #[test]
     fn observable_extended_attributes_and_acl_preserved() {
         let d = Dir::new();
@@ -742,6 +877,10 @@ mod tests {
         for (name, data) in [
             (c"user.bezziator-test", b"value\0bytes".as_slice()),
             (c"user.empty", b"".as_slice()),
+            (
+                c"user.document-portal.host-path",
+                b"ordinary user metadata".as_slice(),
+            ),
         ] {
             // SAFETY: test owns descriptor and valid name/data buffers.
             assert_eq!(

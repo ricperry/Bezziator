@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! CPU raster and disposable edit overlays; sampled picking never changes source geometry.
 use super::*;
+#[path = "preview_jobs.rs"]
+mod preview_jobs;
 use bezziator_core::curves::{Bounds, Curve};
 use bezziator_svg::{
     PreviewIssue, PreviewObservation, PreviewProfile, PreviewSubject, PreviewToken,
 };
+pub(super) use preview_jobs::{Scheduler, install_poll};
 pub struct PreviewAttempt {
     pub token: PreviewToken,
     pub observations: Vec<PreviewObservation>,
@@ -43,6 +46,7 @@ impl Viewport {
         self.autofit = false;
     }
 }
+#[derive(Clone)]
 pub struct Raster {
     surface: cairo::ImageSurface,
     scale: f64,
@@ -53,17 +57,79 @@ fn tree_with_reference(
     source: &str,
     png: Option<std::sync::Arc<Vec<u8>>>,
 ) -> std::result::Result<resvg::usvg::Tree, PreviewIssue> {
+    // Load installed fonts once on the raster worker, never once per pointer frame.
+    static FONTS: std::sync::OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> =
+        std::sync::OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        // fontdb's fontconfig reader can select a preferred alias absent from
+        // the installed fonts. Supply an installed fallback for generic families.
+        use resvg::usvg::fontdb::{Family, Query};
+        for (generic, candidates) in [
+            (
+                Family::SansSerif,
+                ["Noto Sans", "DejaVu Sans", "Liberation Sans"],
+            ),
+            (
+                Family::Serif,
+                ["Noto Serif", "DejaVu Serif", "Liberation Serif"],
+            ),
+            (
+                Family::Monospace,
+                ["Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono"],
+            ),
+        ] {
+            if db
+                .query(&Query {
+                    families: &[generic],
+                    ..Default::default()
+                })
+                .is_none()
+            {
+                let family = candidates
+                    .iter()
+                    .find(|name| {
+                        db.query(&Query {
+                            families: &[Family::Name(name)],
+                            ..Default::default()
+                        })
+                        .is_some()
+                    })
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        db.faces()
+                            .next()
+                            .and_then(|f| f.families.first().map(|f| f.0.clone()))
+                    });
+                if let Some(family) = family {
+                    match generic {
+                        Family::SansSerif => db.set_sans_serif_family(family),
+                        Family::Serif => db.set_serif_family(family),
+                        Family::Monospace => db.set_monospace_family(family),
+                        _ => unreachable!(),
+                    }
+                }
+            }
+        }
+        std::sync::Arc::new(db)
+    });
+    let pixels = std::sync::atomic::AtomicU64::new(0);
+    let owned_used = std::sync::atomic::AtomicBool::new(false);
     let options = resvg::usvg::Options {
+        fontdb: fonts.clone(),
+        font_family: "sans-serif".into(),
         image_href_resolver: resvg::usvg::ImageHrefResolver {
             resolve_data: Box::new(move |mime, data, _| {
                 if mime == "image/png"
                     && png
                         .as_ref()
                         .is_some_and(|p| p.as_slice() == data.as_slice())
+                    && !owned_used.swap(true, std::sync::atomic::Ordering::Relaxed)
                 {
                     Some(resvg::usvg::ImageKind::PNG(data))
                 } else {
-                    None
+                    bounded_embedded_raster(mime, data, &pixels)
                 }
             }),
             resolve_string: Box::new(|_, _| None),
@@ -72,6 +138,50 @@ fn tree_with_reference(
     };
     resvg::usvg::Tree::from_str(source, &options)
         .map_err(|e| PreviewIssue::ParseFailure(e.to_string()))
+}
+/// Admit only bounded embedded raster headers; the renderer owns actual decoding.
+/// No local paths, network, nested SVG, or source mutations enter this resolver.
+fn bounded_embedded_raster(
+    mime: &str,
+    data: std::sync::Arc<Vec<u8>>,
+    total: &std::sync::atomic::AtomicU64,
+) -> Option<resvg::usvg::ImageKind> {
+    use image::ImageDecoder;
+    let format = match mime {
+        "image/png" => image::ImageFormat::Png,
+        "image/jpeg" | "image/jpg" => image::ImageFormat::Jpeg,
+        "image/webp" => image::ImageFormat::WebP,
+        _ => return None,
+    };
+    if data.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data.as_slice()), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(72 * 1024 * 1024);
+    reader.limits(limits);
+    let decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    let count = u64::from(w) * u64::from(h);
+    if count == 0 || count > 16_000_000 || decoder.total_bytes() > 64_000_000 {
+        return None;
+    }
+    drop(decoder);
+    total
+        .fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |used| used.checked_add(count).filter(|n| *n <= 16_000_000),
+        )
+        .ok()?;
+    Some(match format {
+        image::ImageFormat::Png => resvg::usvg::ImageKind::PNG(data),
+        image::ImageFormat::Jpeg => resvg::usvg::ImageKind::JPEG(data),
+        image::ImageFormat::WebP => resvg::usvg::ImageKind::WEBP(data),
+        _ => unreachable!(),
+    })
 }
 fn root_clip_limits(
     doc: &SvgDocument,
@@ -121,56 +231,78 @@ impl Raster {
         document: &SvgDocument,
         hidden: &BTreeSet<ObjectId>,
     ) -> std::result::Result<Self, PreviewIssue> {
-        let (preview, root) = document
-            .preview_projection_hidden(hidden)
-            .map_err(|e| PreviewIssue::PrecisionFailure(e.to_string()))?;
-        let (pixmap, size, scale) = std::thread::scope(|scope| {
+        let pixels = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .name("bezziator-preview".into())
                 .stack_size(16 * 1024 * 1024)
-                .spawn_scoped(scope, || -> std::result::Result<_, PreviewIssue> {
-                    let png = document
-                        .reference_image()
-                        .ok()
-                        .flatten()
-                        .map(|r| r.png.clone());
-                    let tree = tree_with_reference(&preview, png)?;
-                    let size = (tree.size().width() as f64, tree.size().height() as f64);
-                    let scale = (16_000_000. / (size.0 * size.1)).sqrt().min(1.);
-                    let width = (size.0 * scale).ceil().clamp(1., 16_000_000.) as u32;
-                    let height = (size.1 * scale).ceil().clamp(1., 16_000_000.) as u32;
-                    if width as u64 * height as u64 > 16_000_000 {
-                        return Err(PreviewIssue::PixelBudget("16 million pixels".into()));
-                    }
-                    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
-                        .ok_or_else(|| PreviewIssue::AllocationFailure("pixmap".into()))?;
-                    let matrix = root.values().map(|v| (v * scale) as f32);
-                    if matrix.iter().any(|v| !v.is_finite()) {
-                        return Err(PreviewIssue::PrecisionFailure(
-                            "root transform exceeds f32".into(),
-                        ));
-                    }
-                    resvg::render(
-                        &tree,
-                        resvg::tiny_skia::Transform::from_row(
-                            matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5],
-                        ),
-                        &mut pixmap.as_mut(),
-                    );
-                    Ok((pixmap, size, scale))
-                })
+                .spawn_scoped(scope, || RasterPixels::build(document, hidden))
                 .map_err(|e| PreviewIssue::WorkerFailure(e.to_string()))?
                 .join()
                 .map_err(|_| PreviewIssue::WorkerFailure("worker panicked".into()))?
         })?;
+        pixels.into_raster()
+    }
+}
+type ReferencePixels = (std::sync::Arc<Vec<u8>>, u32, u32, Vec<u8>);
+struct RasterPixels {
+    reference: Option<ReferencePixels>,
+    data: Vec<u8>,
+    width: u32,
+    height: u32,
+    stride: i32,
+    scale: f64,
+    size: (f64, f64),
+    limited: BTreeSet<ObjectId>,
+}
+impl RasterPixels {
+    fn build(
+        document: &SvgDocument,
+        hidden: &BTreeSet<ObjectId>,
+    ) -> std::result::Result<Self, PreviewIssue> {
+        Self::build_with_reference(document, hidden, false)
+    }
+    fn build_with_reference(
+        document: &SvgDocument,
+        hidden: &BTreeSet<ObjectId>,
+        decode_reference: bool,
+    ) -> std::result::Result<Self, PreviewIssue> {
+        let (preview, root) = document
+            .preview_projection_hidden(hidden)
+            .map_err(|e| PreviewIssue::PrecisionFailure(e.to_string()))?;
+        let png = document
+            .reference_image()
+            .ok()
+            .flatten()
+            .map(|r| r.png.clone());
+        let tree = tree_with_reference(&preview, png)?;
+        let size = (tree.size().width() as f64, tree.size().height() as f64);
+        let scale = (16_000_000. / (size.0 * size.1)).sqrt().min(1.);
+        let width = (size.0 * scale).ceil().clamp(1., 16_000_000.) as u32;
+        let height = (size.1 * scale).ceil().clamp(1., 16_000_000.) as u32;
+        if width as u64 * height as u64 > 16_000_000 {
+            return Err(PreviewIssue::PixelBudget("16 million pixels".into()));
+        }
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
+            .ok_or_else(|| PreviewIssue::AllocationFailure("pixmap".into()))?;
+        let matrix = root.values().map(|v| (v * scale) as f32);
+        if matrix.iter().any(|v| !v.is_finite()) {
+            return Err(PreviewIssue::PrecisionFailure(
+                "root transform exceeds f32".into(),
+            ));
+        }
+        resvg::render(
+            &tree,
+            resvg::tiny_skia::Transform::from_row(
+                matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5],
+            ),
+            &mut pixmap.as_mut(),
+        );
         let limited = root_clip_limits(document, root, size)
             .difference(hidden)
             .copied()
             .collect();
         let (width, height) = (pixmap.width(), pixmap.height());
-        let stride = cairo::Format::ARgb32
-            .stride_for_width(width)
-            .map_err(|e| PreviewIssue::AllocationFailure(e.to_string()))?;
+        let stride = (width * 4) as i32;
         let mut data = vec![0_u8; stride as usize * height as usize];
         for y in 0..height as usize {
             for x in 0..width as usize {
@@ -185,23 +317,64 @@ impl Raster {
                 data[output..output + 4].copy_from_slice(&pixel);
             }
         }
-        let surface = cairo::ImageSurface::create_for_data(
-            data,
-            cairo::Format::ARgb32,
-            width as i32,
-            height as i32,
-            stride,
-        )
-        .map_err(|e| PreviewIssue::AllocationFailure(e.to_string()))?;
+        let reference = if decode_reference {
+            document
+                .reference_image()
+                .ok()
+                .flatten()
+                .map(|image| {
+                    let rgba =
+                        image::load_from_memory_with_format(&image.png, image::ImageFormat::Png)
+                            .map_err(|e| PreviewIssue::ParseFailure(e.to_string()))?
+                            .to_rgba8();
+                    let mut data = rgba.into_raw();
+                    for pixel in data.chunks_exact_mut(4) {
+                        let a = u16::from(pixel[3]);
+                        let r = ((u16::from(pixel[0]) * a + 127) / 255) as u8;
+                        let g = ((u16::from(pixel[1]) * a + 127) / 255) as u8;
+                        let b = ((u16::from(pixel[2]) * a + 127) / 255) as u8;
+                        pixel.copy_from_slice(&if cfg!(target_endian = "little") {
+                            [b, g, r, pixel[3]]
+                        } else {
+                            [pixel[3], r, g, b]
+                        });
+                    }
+                    Ok((image.png.clone(), image.width, image.height, data))
+                })
+                .transpose()?
+        } else {
+            None
+        };
         Ok(Self {
-            surface,
+            reference,
+            data,
+            width,
+            height,
+            stride,
             scale,
             size,
             limited,
         })
     }
+    fn into_raster(self) -> std::result::Result<Raster, PreviewIssue> {
+        let surface = cairo::ImageSurface::create_for_data(
+            self.data,
+            cairo::Format::ARgb32,
+            self.width as i32,
+            self.height as i32,
+            self.stride,
+        )
+        .map_err(|e| PreviewIssue::AllocationFailure(e.to_string()))?;
+        Ok(Raster {
+            surface,
+            scale: self.scale,
+            size: self.size,
+            limited: self.limited,
+        })
+    }
 }
 pub fn reset_document_view(s: &mut Model) {
+    s.preview_jobs.reset();
     s.reference_adjust = false;
     s.view = Viewport::default();
     s.frame_return = None;
@@ -231,7 +404,13 @@ pub fn frame_or_return(s: &mut Model, width: i32, height: i32) -> Result<()> {
     Ok(())
 }
 pub fn fit(s: &mut Model, width: i32, height: i32) {
-    let size = s.cache.as_ref().map(|r| r.size).unwrap_or((800., 600.));
+    let size = s
+        .cache
+        .as_ref()
+        .or_else(|| s.preview_jobs.backdrop())
+        .map(|r| r.size)
+        .or_else(|| s.preview_jobs.paper_size())
+        .unwrap_or((800., 600.));
     s.view.zoom = ((width as f64 - 64.) / size.0)
         .min((height as f64 - 64.) / size.1)
         .clamp(0.02, 100.);
@@ -779,8 +958,53 @@ pub fn ensure_preview(s: &mut Model) -> Result<()> {
     });
     result
 }
+#[cfg(test)]
 pub fn draw(s: &mut Model, cr: &cairo::Context, width: i32, height: i32) -> Result<()> {
     ensure_preview(s)?;
+    draw_layers(s, cr, width, height)
+}
+pub fn draw_async(s: &mut Model, cr: &cairo::Context, width: i32, height: i32) -> Result<()> {
+    preview_jobs::update(s)?;
+    draw_layers(s, cr, width, height)
+}
+fn live_outline(s: &Model, id: ObjectId, cr: &cairo::Context) -> Result<()> {
+    let object = s.session.document().object(id)?;
+    let Some(path) = &object.path else {
+        return Ok(());
+    };
+    let map = screen_map(s)?;
+    for sub in &path.subpaths {
+        for (index, segment) in sub.segments.iter().enumerate() {
+            let curve =
+                Curve::from_segment(path, segment, object.local_to_document)?.transformed(map)?;
+            if index == 0 {
+                let p = curve.at(0.)?;
+                cr.move_to(p.x, p.y);
+            }
+            match curve {
+                Curve::Line(_, b) => cr.line_to(b.x, b.y),
+                Curve::Cubic(p) => cr.curve_to(p[1].x, p[1].y, p[2].x, p[2].y, p[3].x, p[3].y),
+                Curve::Quadratic(p) => cr.curve_to(
+                    (p[0].x + 2. * p[1].x) / 3.,
+                    (p[0].y + 2. * p[1].y) / 3.,
+                    (p[2].x + 2. * p[1].x) / 3.,
+                    (p[2].y + 2. * p[1].y) / 3.,
+                    p[2].x,
+                    p[2].y,
+                ),
+                arc @ Curve::Arc { .. } => {
+                    for i in 1..=64 {
+                        let p = arc.at(i as f64 / 64.)?;
+                        cr.line_to(p.x, p.y);
+                    }
+                }
+            }
+        }
+        cr.stroke().map_err(|e| Error(e.to_string()))?;
+    }
+    Ok(())
+}
+fn draw_layers(s: &mut Model, cr: &cairo::Context, width: i32, height: i32) -> Result<()> {
     if s.cache.as_ref().is_some_and(|r| !r.limited.is_empty())
         && !s.session.operation_active()
         && !s.status.contains("Preview clipping limit")
@@ -794,18 +1018,47 @@ pub fn draw(s: &mut Model, cr: &cairo::Context, width: i32, height: i32) -> Resu
     s.view.last_size = (width, height);
     cr.set_source_rgb(0.27, 0.28, 0.30);
     cr.paint().map_err(|e| Error(e.to_string()))?;
-    let raster = s.cache.as_ref().unwrap();
-    cr.save().map_err(|e| Error(e.to_string()))?;
-    cr.translate(s.view.pan.0, s.view.pan.1);
-    cr.scale(s.view.zoom, s.view.zoom);
-    cr.set_source_rgb(1., 1., 1.);
-    cr.rectangle(0., 0., raster.size.0, raster.size.1);
-    cr.fill().map_err(|e| Error(e.to_string()))?;
-    cr.scale(1. / raster.scale, 1. / raster.scale);
-    cr.set_source_surface(&raster.surface, 0., 0.)
+    let raster = if s.preview_jobs.pending {
+        s.preview_jobs.backdrop()
+    } else {
+        s.cache.as_ref()
+    };
+    if let Some(raster) = raster {
+        cr.save().map_err(|e| Error(e.to_string()))?;
+        cr.translate(s.view.pan.0, s.view.pan.1);
+        cr.scale(s.view.zoom, s.view.zoom);
+        cr.set_source_rgb(1., 1., 1.);
+        cr.rectangle(0., 0., raster.size.0, raster.size.1);
+        cr.fill().map_err(|e| Error(e.to_string()))?;
+        cr.scale(1. / raster.scale, 1. / raster.scale);
+        cr.set_source_surface(&raster.surface, 0., 0.)
+            .map_err(|e| Error(e.to_string()))?;
+        cr.paint().map_err(|e| Error(e.to_string()))?;
+        cr.restore().map_err(|e| Error(e.to_string()))?;
+    } else {
+        let size = s.preview_jobs.paper_size().unwrap_or((800., 600.));
+        cr.save().map_err(|e| Error(e.to_string()))?;
+        cr.translate(s.view.pan.0, s.view.pan.1);
+        cr.scale(s.view.zoom, s.view.zoom);
+        cr.set_source_rgb(1., 1., 1.);
+        cr.rectangle(0., 0., size.0, size.1);
+        cr.fill().map_err(|e| Error(e.to_string()))?;
+        cr.restore().map_err(|e| Error(e.to_string()))?;
+        s.preview_jobs.paint_reference(s, cr)?;
+    }
+    if s.preview_jobs.pending {
+        cr.set_source_rgb(1., 1., 1.);
+        cr.rectangle(8., 8., 490., 24.);
+        cr.fill().map_err(|e| Error(e.to_string()))?;
+        cr.set_source_rgb(0.12, 0.18, 0.25);
+        cr.move_to(15., 25.);
+        cr.show_text(if s.preview_jobs.failed {
+            "SVG appearance unavailable · current paths shown as outlines"
+        } else {
+            "Updating SVG appearance · current paths shown as outlines"
+        })
         .map_err(|e| Error(e.to_string()))?;
-    cr.paint().map_err(|e| Error(e.to_string()))?;
-    cr.restore().map_err(|e| Error(e.to_string()))?;
+    }
     if s.snap {
         cr.set_source_rgba(0.4, 0.5, 0.6, 0.25);
         cr.set_line_width(0.5);
@@ -837,21 +1090,25 @@ pub fn draw(s: &mut Model, cr: &cairo::Context, width: i32, height: i32) -> Resu
             continue;
         }
         let object_selected = s.session.selection().selected.contains(&Ref::Object(o.id));
-        if object_selected {
+        if object_selected || s.preview_jobs.live_paths.contains(&o.id) {
             cr.set_source_rgb(0.95, 0.35, 0.05);
             cr.set_line_width(2.);
             cr.set_dash(&[6., 3.], 0.);
-            for line in path_lines(s, o.id) {
-                for (i, p) in line.iter().enumerate() {
-                    if let Ok(p) = screen(s, Point::new(p.0, p.1)?) {
-                        if i == 0 {
-                            cr.move_to(p.0, p.1);
-                        } else {
-                            cr.line_to(p.0, p.1);
+            if s.preview_jobs.live_paths.contains(&o.id) {
+                live_outline(s, o.id, cr)?;
+            } else {
+                for line in path_lines(s, o.id) {
+                    for (i, p) in line.iter().enumerate() {
+                        if let Ok(p) = screen(s, Point::new(p.0, p.1)?) {
+                            if i == 0 {
+                                cr.move_to(p.0, p.1);
+                            } else {
+                                cr.line_to(p.0, p.1);
+                            }
                         }
                     }
+                    let _ = cr.stroke();
                 }
-                let _ = cr.stroke();
             }
         }
         cr.set_dash(&[], 0.);
@@ -1422,6 +1679,49 @@ mod raster_tests {
         let mut raster = Raster::new(&doc).unwrap();
         assert_eq!(pixel(&mut raster, 5, 5), [0, 0, 0, 0]);
         std::fs::remove_file(file).unwrap();
+    }
+    /// Real mixed artwork draws both its live text and embedded raster without
+    /// changing source. Resource budgets still deny invalid or excessive images.
+    #[test]
+    fn mixed_live_text_and_embedded_raster_are_visible_and_bounded() {
+        let source = include_str!("../../../fixtures/stabilization/mixed-visible.svg");
+        let doc = SvgDocument::parse(source).unwrap();
+        let mut raster = Raster::new(&doc).unwrap();
+        assert_eq!(pixel(&mut raster, 555, 170), [242, 217, 172, 255]);
+        let mut painted = 0;
+        for y in 55..90 {
+            for x in 55..440 {
+                if pixel(&mut raster, x, y)[3] != 0 {
+                    painted += 1;
+                }
+            }
+        }
+        assert!(painted > 500, "installed-font text must actually paint");
+        assert_eq!(doc.source(), source);
+        assert!(
+            bounded_embedded_raster(
+                "image/png",
+                std::sync::Arc::new(vec![0]),
+                &std::sync::atomic::AtomicU64::new(0)
+            )
+            .is_none()
+        );
+        let image = resvg::tiny_skia::Pixmap::new(2, 2)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        let image = std::sync::Arc::new(image);
+        let budget = std::sync::atomic::AtomicU64::new(16_000_000 - 4);
+        assert!(bounded_embedded_raster("image/png", image.clone(), &budget).is_some());
+        assert!(bounded_embedded_raster("image/png", image.clone(), &budget).is_none());
+        assert!(
+            bounded_embedded_raster(
+                "image/svg+xml",
+                image,
+                &std::sync::atomic::AtomicU64::new(0)
+            )
+            .is_none()
+        );
     }
     #[test]
     fn accepted_deep_source_renders_off_small_caller_stack() {

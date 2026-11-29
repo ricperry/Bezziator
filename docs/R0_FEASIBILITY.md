@@ -6,7 +6,7 @@ The **R0 technical feasibility gate is evidenced**. This report records the pre-
 
 ## Environment and selected dependency set
 
-Live local observations: Fedora 44; Rust/Cargo 1.97.1; GTK 4.22.5; GLib 2.88.4; Cairo 1.18.6. Reference applications report Inkscape **1.4.4 (`dcaf3e7d9e`, 2026-05-05)** and Blender **5.2.0 LTS (`fbe6228777e7`)**. These are comparison baselines, not proof of compatibility. Sister-app HEADs still match [UI_REFERENCE.md](UI_REFERENCE.md); their source was rechecked. Toniator code is GPL-3.0-only and Chromiator GPL-3.0-or-later; appearance/behavior reference is not blanket source/asset reuse clearance.
+Live local observations: Fedora 44; Rust/Cargo 1.97.1; GTK 4.22.5; GLib 2.88.4; Cairo 1.18.6. Reference applications report Inkscape **1.4.4 (`dcaf3e7d9e`, 2026-05-05)** and Blender **5.2.0 LTS (`fbe6228777e7`)**. These are comparison baselines, not proof of compatibility. Sister-app HEADs still match [UI_REFERENCE.md](UI_REFERENCE.md); their source was rechecked. At those recorded R0 checkpoints, Toniator declared GPL-3.0-only and Chromiator GPL-3.0-or-later; this is historical license context, not their current declaration or blanket source/asset reuse clearance.
 
 | Component | R0 selection and evidence | Boundary |
 | --- | --- | --- |

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 creatiator = { path = "../../shared/creatiator", features = ["gtk"] }
@@ -11,7 +12,7 @@ bezziator-core.workspace = true
 bezziator-svg.workspace = true
 bezziator-session = { path = "../bezziator-session" }
 gtk = { package = "gtk4", version = "=0.11.4", features = ["v4_12"] }
-resvg = { version = "=0.48.1", default-features = false, features = ["raster-images"] }
+resvg = { version = "=0.48.1", default-features = false, features = ["raster-images", "text", "system-fonts"] }
 serde_json.workspace = true
 sha2.workspace = true
 libc = "=0.2.190"

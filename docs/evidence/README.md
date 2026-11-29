@@ -3,7 +3,10 @@
 This source tree publishes the native implementation, test fixtures, historical
 technical reports and selected screenshots of the synthetic editing fixture.
 The November Creatiator report includes reviewed light/default and dark/large-text
-screenshots. Native Inkscape SVG fixtures required by the test suite are also
+screenshots. The November 28 stabilization/About reports include synthetic SVG,
+exact native-arc overlay/difference proof and reviewed native UI screenshots. Six
+reference-artwork tracing captures remain local even though their source was used
+for bounded performance and workflow checks; no such capture is included here. Native Inkscape SVG fixtures required by the test suite are also
 included, with their existing provenance reports.
 
 Historical reports describe the exact local checks that were performed. Their

@@ -2,6 +2,8 @@
 //! One authoritative SVG/geometry aggregate, captured-start operations and document history.
 //! The API is independent of GTK; a host translates focused input to these requests.
 mod anchor_motion;
+mod arc_conversion;
+pub use arc_conversion::ArcConversionPlan;
 mod import;
 mod reference;
 pub use reference::{ReferenceImage, ReferencePose};
@@ -170,6 +172,13 @@ impl Session {
             .as_ref()
             .map(|o| &o.preview)
             .unwrap_or(&self.current.document)
+    }
+    /// Cheap immutable snapshot for preview workers; never grants mutation/history ownership.
+    pub fn document_snapshot(&self) -> Arc<SvgDocument> {
+        self.operation
+            .as_ref()
+            .map(|o| o.preview.clone())
+            .unwrap_or_else(|| self.current.document.clone())
     }
     pub fn committed_document(&self) -> &SvgDocument {
         &self.current.document
@@ -673,14 +682,6 @@ fn transform_document_plan_inner(
         document.check_editable(id, true)?;
         let object = document.object(id)?;
         let path = object.path.as_ref().unwrap();
-        if path.subpaths.iter().flat_map(|s| &s.segments).any(|s| {
-            matches!(
-                s.kind,
-                SegmentKind::Quadratic { .. } | SegmentKind::Arc { .. }
-            )
-        }) {
-            return Err(Error("partial quadratic/arc edit requires a supported typed command or explicit conversion".into()));
-        }
         let t = targets.entry(id).or_default();
         match *reference {
             Ref::Subpath(_, sid) => {
@@ -717,6 +718,23 @@ fn transform_document_plan_inner(
         let object = document.object(id)?;
         let path = object.path.as_ref().unwrap();
         path.validate()?;
+        // Native arc/quadratic endpoints are deliberately fixed for partial transforms.
+        // Equal endpoint deltas alone do not prove retained defining geometry unchanged.
+        if let Some(segment) = path.subpaths.iter().flat_map(|s| &s.segments).find(|s| {
+            matches!(
+                s.kind,
+                SegmentKind::Arc { .. } | SegmentKind::Quadratic { .. }
+            ) && (t.anchors.contains(&s.start) || t.anchors.contains(&s.end))
+        }) {
+            let kind = if matches!(segment.kind, SegmentKind::Arc { .. }) {
+                "arc"
+            } else {
+                "quadratic"
+            };
+            return Err(Error(format!(
+                "Native SVG {kind} endpoints stay fixed in node transforms. Select an independent line/cubic node or an actual cubic handle; disable proportional influence that reaches a native arc/quadratic endpoint. No curve has been changed."
+            )));
+        }
         let mut desired = path.clone();
         let map = object.local_to_document;
         let inverse = map.inverse()?;
@@ -855,6 +873,7 @@ fn transform_document_plan_inner(
         let frontier = handles::constraint_frontier(path, &desired);
         handles::regenerate_affected(&mut desired, &drivers, &frontier)?;
         desired.validate()?;
+        preserve_native_curves(path, &desired)?;
         result = if author {
             result.author_geometry(id, &desired)?
         } else {
@@ -862,4 +881,42 @@ fn transform_document_plan_inner(
         };
     }
     Ok(result)
+}
+
+/// Partial transforms cannot change native arc/quadratic definitions or endpoints.
+/// Both paths have validated ordered adjacency. Aligned arrays make this one linear pass,
+/// without repeated whole-path anchor/segment scans during every pointer preview.
+fn preserve_native_curves(original: &Path, desired: &Path) -> Result<()> {
+    let mismatch = || {
+        Error("Node transform would change a retained native SVG arc/quadratic; no geometry was committed".into())
+    };
+    if original.subpaths.len() != desired.subpaths.len() {
+        return Err(mismatch());
+    }
+    for (old, new) in original.subpaths.iter().zip(&desired.subpaths) {
+        if old.id != new.id
+            || old.closed != new.closed
+            || old.anchors.len() != new.anchors.len()
+            || old.segments.len() != new.segments.len()
+        {
+            return Err(mismatch());
+        }
+        for (i, (a, b)) in old.segments.iter().zip(&new.segments).enumerate() {
+            if matches!(
+                a.kind,
+                SegmentKind::Arc { .. } | SegmentKind::Quadratic { .. }
+            ) {
+                let end = (i + 1) % old.anchors.len();
+                if a != b
+                    || old.anchors[i].id != new.anchors[i].id
+                    || old.anchors[i].point != new.anchors[i].point
+                    || old.anchors[end].id != new.anchors[end].id
+                    || old.anchors[end].point != new.anchors[end].point
+                {
+                    return Err(mismatch());
+                }
+            }
+        }
+    }
+    Ok(())
 }

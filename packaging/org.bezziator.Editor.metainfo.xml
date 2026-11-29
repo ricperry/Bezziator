@@ -10,6 +10,16 @@
   <launchable type="desktop-id">org.bezziator.Editor.desktop</launchable>
   <url type="homepage">https://github.com/ricperry/Bezziator</url>
   <url type="bugtracker">https://github.com/ricperry/Bezziator/issues</url>
-  <releases><release version="0.1.0" type="development" date="2026-10-28"/></releases>
+  <releases>
+    <release version="0.1.1" type="stable" date="2026-11-28">
+      <description><ul>
+        <li>Edit independent nodes in mixed SVG paths while keeping native arcs and quadratics exact.</li>
+        <li>Preview common SVG text and embedded images, and review supported path-only imports.</li>
+        <li>Improve tracing responsiveness, keyboard announcements and long-ID layout.</li>
+        <li>Verify portal saves and expose version, GPL license information and the GitHub repository in About.</li>
+      </ul></description>
+    </release>
+    <release version="0.1.0" type="development" date="2026-10-28"/>
+  </releases>
   <content_rating type="oars-1.1"/>
 </component>

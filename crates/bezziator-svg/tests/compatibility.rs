@@ -54,7 +54,7 @@ fn all_elements_snapshot_locators_and_orthogonal_capabilities() {
                 .preview_issues
                 .contains(&PreviewIssue::ImageResourceDenied))
             .count(),
-        3
+        2
     );
     let filters = r
         .rows
@@ -62,16 +62,22 @@ fn all_elements_snapshot_locators_and_orthogonal_capabilities() {
         .filter(|r| r.locator.name == "feImage")
         .collect::<Vec<_>>();
     assert!(filters[0].preview_issues.is_empty());
-    assert!(filters[1..].iter().all(|r| {
-        r.preview_issues
+    assert!(
+        filters[1]
+            .preview_issues
             .contains(&PreviewIssue::ExternalFilterImageDenied)
-    }));
+    );
+    assert!(
+        filters[2]
+            .preview_issues
+            .contains(&PreviewIssue::EmbeddedRasterLimits)
+    );
     assert_eq!(
         r.rows
             .iter()
             .filter(|r| r.preview_issues.contains(&PreviewIssue::TextDisabled))
             .count(),
-        2
+        0
     );
     assert_eq!(
         r.document_preview,
@@ -239,7 +245,7 @@ fn unknown_rendering_ancestors_and_known_metadata_context_are_distinct() {
         match row.locator.node {
             3 => assert!(
                 row.preview_issues
-                    .contains(&PreviewIssue::ImageResourceDenied)
+                    .contains(&PreviewIssue::EmbeddedRasterLimits)
             ),
             5 | 6 => assert!(
                 row.preview_issues
